@@ -46,7 +46,7 @@ local function widgets(gq, panel)
         {GqUiFrameBindingForm_CbPVE.Text, "font"}, {GqUiFrameBindingForm.Title, "font"},
         {GqUiFrameBindingForm.Warning, "font"}, {GqUiFrameBindingForm.Error, "font"},
         {GqUiFrameBindingForm_BtnAdd, "button"}, {GqUiFrameBindingForm_BtnCancel, "button"},
-        {GQ_PaperDollButton, "button"}, {GQ_PaperDollLabel.text, "font"}, {HeadSlotStateBox, "checkbox"},
+        {GQ_PaperDollButton, "button"}, {GQ_PaperDollLabel.caption, "font"}, {GQ_PaperDollLabel.name, "font"}, {HeadSlotStateBox, "checkbox"},
         {MainHandSlotStateBox, "checkbox"},
     };
     for _, row in ipairs(panel.setRows()) do

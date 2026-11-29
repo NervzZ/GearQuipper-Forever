@@ -34,7 +34,7 @@ local function GetFrameEdge(frame, edge, targetFrame)
     return value;
 end
 
--- "GearQuipper set(s): A, B" with the names in their set colours; true when the line was added
+-- "Saved set: A" / "Saved sets: A, B" on one line, the names in their set colours; true when the line was added
 local function AddItemSetsLine(tooltip, itemString)
     if c:IsEmpty(itemString) then
         return false;
@@ -47,8 +47,20 @@ local function AddItemSetsLine(tooltip, itemString)
         return false;
     end
     tooltip:AddLine(" ");
-    tooltip:AddDoubleLine(c:GetText("GearQuipper set(s):"), table.concat(names, ", "));
+    local text = c:GetText(#names == 1 and "Saved set: %s" or "Saved sets: %s", table.concat(names, ", "));
+    tooltip:AddLine(text, NORMAL_FONT_COLOR.r, NORMAL_FONT_COLOR.g, NORMAL_FONT_COLOR.b, true);
     return true;
+end
+
+-- slot id of a paper-doll slot button (CharacterHeadSlot ...), nil for any other frame
+local function GetPaperDollSlotId(frame)
+    if not frame or (frame.IsForbidden and frame:IsForbidden()) or not frame.GetName then
+        return nil;
+    end
+    local name = frame:GetName();
+    if name and name:find("^Character") then
+        return c:GetSlotId((name:gsub("^Character", "")));
+    end
 end
 
 ----- general ui stuff -----
@@ -86,7 +98,6 @@ function c:InitUI(paperDollFrame)
             c.uiHooked = true;
 
             local function ShowExtendedItemTooltip(tooltip)
-                -- GQ's own comparison tooltips are item tooltips too
                 if tooltip ~= GameTooltip then
                     return;
                 end
@@ -98,15 +109,7 @@ function c:InitUI(paperDollFrame)
 
                 -- extend default tooltip
                 if GQ_OPTIONS[c.OPT_SHOWITEMTOOLTIP] then
-                    local owner = tooltip:GetOwner();
-                    local ownerName;
-                    if owner and owner.GetName and not (owner.IsForbidden and owner:IsForbidden()) then
-                        ownerName = owner:GetName();
-                    end
-                    local slotId;
-                    if ownerName and ownerName:find("^Character") then
-                        slotId = c:GetSlotId((ownerName:gsub("^Character", "")));
-                    end
+                    local slotId = GetPaperDollSlotId(tooltip:GetOwner());
 
                     if slotId then
                         -- inventory slot item tooltip
@@ -118,45 +121,23 @@ function c:InitUI(paperDollFrame)
                                 if not spacing then
                                     tooltip:AddLine(" ");
                                 end
-                                tooltip:AddDoubleLine(c:FormatTextWithColor(c:GetText("Expected Item:"), "ff0000"),
-                                    c:GetItemLink(itemString));
+                                tooltip:AddLine(c:FormatTextWithColor(c:GetText("Expected Item:"), "ff0000") .. " " ..
+                                                    (c:GetItemLink(itemString) or UNKNOWN), NORMAL_FONT_COLOR.r,
+                                    NORMAL_FONT_COLOR.g, NORMAL_FONT_COLOR.b, true);
                             end
                         end
                     elseif itemLink then
                         -- bag/bank slot item tooltip
                         local itemString = c:GetItemString(itemLink);
                         if not c:IsEmpty(itemString) then
-                            local spacing = AddItemSetsLine(tooltip, itemString);
-                            if GQ_OPTIONS[c.OPT_SET_ITEM_COMPARISON_SHOW_HINT] then
-                                local itemSlots = c:GetItemSlots(itemString);
-                                if itemSlots and getn(itemSlots) > 0 then
-                                    if not spacing then
-                                        tooltip:AddLine(" ");
-                                    end
-                                    tooltip:AddLine(c:GetText("Press L-Alt to cycle through sets."));
-                                end
-                            end
+                            AddItemSetsLine(tooltip, itemString);
                         end
-                    end
-                end
-
-                -- load custom tooltips
-                if GQ_OPTIONS[c.OPT_SET_ITEM_COMPARISON] and itemLink then
-                    local comparisonSetName = c:LoadComparisonSetName();
-                    if comparisonSetName then
-                        c:ShowSetItemComparison(itemLink, comparisonSetName);
-                    else
-                        c:HideGqTooltips();
                     end
                 end
             end
 
             c:AddItemTooltipPostCall(function(tooltip, data)
                 ShowExtendedItemTooltip(tooltip);
-            end);
-
-            GameTooltip:HookScript("OnHide", function()
-                c:HideGqTooltips();
             end);
 
             -- hook character slots for quickslots on empty slot
@@ -346,52 +327,75 @@ function c:EnablePaperDollButton()
     c.paperDollFrame.paperDollButton:Enable();
 end
 
+-- Above the head slot, level with the GQ button over the other slot column: a small caption over the set name, narrow
+-- enough to stay clear of the model's zoom/rotate buttons (centred at the top of the pane).
+local LABEL_WIDTH = 92;
+-- the caption's colour is the set's state, as in v54
+local LABEL_STATE_COLORS = {
+    complete = {1, 204 / 255, 0}, -- ffcc00
+    incomplete = {1, 0, 0}, -- ff0000
+    ignored = {105 / 255, 119 / 255, 240 / 255} -- 6977f0: manually switched items are kept
+};
+
 function c:CreatePaperDollLabel()
     local label = CreateFrame("Frame", "GQ_PaperDollLabel", c.paperDollFrame);
-    label:SetPoint("CENTER", GetPaperDollAnchor(), "CENTER", 0, -5);
-    label:SetFrameStrata("HIGH");
-    label:SetWidth(200);
-    label:SetHeight(20);
-    label:EnableMouse();
-    label:SetScript("OnEnter", function(self)
-        self:SetAlpha(0);
-    end);
-    label:SetScript("OnLeave", function(self)
-        self:SetAlpha(1);
-    end);
+    local headSlot = _G["CharacterHeadSlot"];
+    if headSlot then
+        label:SetPoint("BOTTOMLEFT", headSlot, "TOPLEFT", 0, 2);
+    else
+        label:SetPoint("BOTTOMLEFT", GetPaperDollAnchor(), "TOPLEFT", 24, -58);
+    end
+    label:SetSize(LABEL_WIDTH, 24);
+    -- like the GQ button: the model scene sits above the paper doll's own level
+    local itemsFrame = _G["PaperDollItemsFrame"];
+    if itemsFrame then
+        label:SetFrameLevel(itemsFrame:GetFrameLevel() + 1);
+    end
 
-    label.text = label:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall");
-    label.text:SetPoint("CENTER", 0, 0);
-    c:Skin("font", label.text);
+    label.name = label:CreateFontString(nil, "ARTWORK", "GameFontHighlight");
+    label.name:SetPoint("BOTTOMLEFT");
+    label.name:SetWidth(LABEL_WIDTH);
+    label.name:SetJustifyH("LEFT");
+    label.name:SetWordWrap(false);
+    label.caption = label:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall");
+    label.caption:SetPoint("BOTTOMLEFT", label.name, "TOPLEFT");
+    label.caption:SetJustifyH("LEFT");
+    c:Skin("font", label.caption);
+    c:Skin("font", label.name);
 
     return label;
 end
 
 function c:SetPaperDollLabelText(setName)
-    if GQ_OPTIONS[c.OPT_SHOWCURRENTSET] then
-        setName = setName or c:LoadCurrentSetName();
-        if not setName then
-            c.paperDollFrame.paperDollLabel.text:SetFormattedText("%s%s: %s", "|cffff0000", c:GetText("Current set"),
-                UNKNOWN);
-        else
-            -- the prefix colour shows the set's state; only the name takes the set colour
-            local prefixColor = "|cffff0000";
-            if c:GetTableSize(c:GetIgnoredItems()) > 0 then
-                prefixColor = "|cff6977f0";
-            elseif c:IsSetComplete() then
-                prefixColor = "|cffffcc00";
-            end
-            local name = setName;
-            if c:LoadSetColor(setName) then
-                name = c:ColorizeSetName(setName) .. prefixColor;
-            end
-            c.paperDollFrame.paperDollLabel.text:SetFormattedText("%s%s: \"%s\"", prefixColor,
-                c:GetText("Current set"), name);
-        end
-        c.paperDollFrame.paperDollLabel:Show();
-    else
-        c.paperDollFrame.paperDollLabel:Hide();
+    local label = c.paperDollFrame.paperDollLabel;
+    if not GQ_OPTIONS[c.OPT_SHOWCURRENTSET] then
+        label:Hide();
+        return;
     end
+    setName = setName or c:LoadCurrentSetName();
+    local state = "incomplete";
+    if setName then
+        if c:GetTableSize(c:GetIgnoredItems()) > 0 then
+            state = "ignored";
+        elseif c:IsSetComplete() then
+            state = "complete";
+        end
+    end
+    label.caption:SetText(c:GetText("Current set"));
+    label.caption:SetTextColor(unpack(LABEL_STATE_COLORS[state]));
+    if setName then
+        label.name:SetText(setName);
+        local r, g, b = c:GetSetColorRGB(setName);
+        if r then
+            label.name:SetTextColor(r, g, b);
+        else
+            label.name:SetTextColor(HIGHLIGHT_FONT_COLOR:GetRGB());
+        end
+    else
+        label.name:SetText(UNKNOWN);
+        label.name:SetTextColor(DISABLED_FONT_COLOR:GetRGB());
+    end
+    label:Show();
 end
 
 -- GQ's open context menu and its kind ("set" / "broker"). Menu frames are pooled: the menu is forgotten as soon as
@@ -433,71 +437,6 @@ function c:GetGqTooltip(index)
         gqTooltips[index]:SetToplevel(true);
     end
     return gqTooltips[index];
-end
-
-function c:ShowSetItemComparison(itemLink, setName, gameTooltipOwner)
-    local itemSlots = c:GetItemSlots(itemLink);
-    if itemSlots then
-        for i, slotId in ipairs(itemSlots) do
-            local setItemLink = c:LoadSlot(slotId, setName);
-            if gameTooltipOwner then
-                GameTooltip:SetOwner(gameTooltipOwner, 'ANCHOR_RIGHT');
-                GameTooltip:SetHyperlink(itemLink);
-                GameTooltip:Show();
-            end
-
-            local tt = c:GetGqTooltip(i);
-            if i == 1 then
-                tt:SetOwner(GameTooltip, "ANCHOR_NONE");
-            else
-                tt:SetOwner(c:GetGqTooltip(i - 1), "ANCHOR_NONE");
-            end
-
-            if not c:IsEmpty(setItemLink) then
-                if c:IsNumeric(setItemLink) then
-                    -- ammo workaround
-                    setItemLink = c:GetItemLink(setItemLink);
-                end
-
-                if not c:IsEmpty(setItemLink) then
-                    if not pcall(function()
-                        tt:SetHyperlink(setItemLink);
-                    end) then
-                        if not c.itemComparisonErrorShown then
-                            c:Println(c:GetText(
-                                "Error while displaying item comparison tooltip for %s. Tooltip was resetted. This message will only be shown once per session.",
-                                itemLink));
-                            c.itemComparisonErrorShown = true;
-                        end
-                        c:SaveComparisonSetName(); -- reset set item comparison on error
-                    end
-                end
-            else
-                tt:AddLine(c:GetText("Empty slot"));
-            end
-
-            tt:AddLine(" ");
-            tt:AddLine(c:GetText("%s slot item in \"%s\"", c:GetDisplaySlotName(slotId), setName));
-            tt:Show();
-
-            tt:ClearAllPoints();
-            local gameTooltipLeft = GetFrameEdge(GameTooltip, "GetLeft");
-            if gameTooltipLeft and gameTooltipLeft < 250 then
-                if i == 1 then
-                    tt:SetPoint("TOPLEFT", tt:GetOwner(), "TOPRIGHT");
-                else
-                    tt:SetPoint("TOPLEFT", tt:GetOwner(), "BOTTOMLEFT");
-                end
-            else
-                if i == 1 then
-                    tt:SetPoint("TOPRIGHT", tt:GetOwner(), "TOPLEFT");
-                else
-                    tt:SetPoint("TOPRIGHT", tt:GetOwner(), "BOTTOMRIGHT");
-                end
-            end
-        end
-        return true;
-    end
 end
 
 local function AddSetFromDialog(setName)

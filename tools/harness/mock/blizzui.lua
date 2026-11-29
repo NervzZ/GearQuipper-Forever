@@ -43,6 +43,9 @@ local STRINGS = {
     ERR_INV_FULL = "Inventory is full.", ERR_OBJECT_IS_BUSY = "That object is busy.",
     ERR_ITEM_UNIQUE_EQUIPPABLE = "You can't equip more of that.", ERR_ITEM_CANT_BE_EQUIPPED = "That item can't be equipped.",
     ERR_CLIENT_LOCKED_OUT = "You can't do that right now.",
+    EQUIPPED = "Equipped",
+    ITEM_DELTA_DESCRIPTION = "If you replace this item, the following stat changes will occur:",
+    ITEM_DELTA_MULTIPLE_COMPARISON_DESCRIPTION = "If you replace these items, the following stat changes will occur:",
 };
 for k, v in pairs(STRINGS) do
     _G[k] = v;
@@ -248,6 +251,15 @@ T.UIPanelScrollFrameTemplate = function(f)
 end
 
 T.GameTooltipTemplate, T.SharedTooltipTemplate = function() end, function() end;
+-- Blizzard's comparison tooltip: an "Equipped" label frame above it, hidden whenever the tooltip is cleared
+T.ShoppingTooltipTemplate = function(f)
+    local header = child(f, "Frame", nil, "CompareHeader");
+    fs(header, nil, "Label");
+    header:Hide();
+    f:SetScript("OnTooltipCleared", function(self)
+        self.CompareHeader:Hide();
+    end);
+end
 
 -- Secure action buttons: type "item" equips the item through the secure path (allowed in combat for weapons,
 -- never blocked as an addon action); "macro" understands /equip and /equipslot lines.
@@ -391,6 +403,26 @@ local function tooltipLine(tt, i, side)
     return existing or H.newObject("FontString", name, tt, true);
 end
 
+-- Blizzard's comparison rule (TooltipDataRules + TooltipUtil.ShouldDoItemComparison, forever branch): GameTooltip
+-- compares on Shift, or always with alwaysCompareItems unless the setter suppressed that (paper-doll slots); the
+-- comparison shows every worn item the hovered one could replace (both rings, trinkets, one-handers).
+local function compareItem(tt, inst)
+    local always = not tt.suppressAutomaticCompareItem and GetCVarBool("alwaysCompareItems");
+    if not (always or IsModifiedClick("COMPAREITEMS")) then
+        return;
+    end
+    local shown = 0;
+    for _, slot in ipairs(H.EQUIP_SLOTS[inst.item.equipLoc] or {}) do
+        local worn = H.inv[slot];
+        if worn and worn ~= inst and shown < 2 then
+            shown = shown + 1;
+            local shopping = tt.shoppingTooltips[shown];
+            shopping:SetOwner(tt, "ANCHOR_NONE");
+            shopping:SetInventoryItem("player", slot);
+        end
+    end
+end
+
 local function setTooltipItem(tt, inst)
     local p = P[tt];
     tt:ClearLines();
@@ -404,6 +436,9 @@ local function setTooltipItem(tt, inst)
         H.trap("TooltipDataProcessor post-call (Item)", fn, tt, data);
     end
     tt:Show();
+    if tt.supportsItemComparison then
+        compareItem(tt, inst);
+    end
     return true;
 end
 
@@ -511,12 +546,20 @@ ShoppingTooltip1 = CreateFrame("GameTooltip", "ShoppingTooltip1", UIParent, "Gam
 ShoppingTooltip2 = CreateFrame("GameTooltip", "ShoppingTooltip2", UIParent, "GameTooltipTemplate");
 P[ShoppingTooltip1].shown, P[ShoppingTooltip2].shown = false, false;
 GameTooltip.shoppingTooltips = {ShoppingTooltip1, ShoppingTooltip2};
+GameTooltip.supportsItemComparison = true;
+-- GameTooltip_OnHide: the comparison goes with it, the suppression ends
+GameTooltip:SetScript("OnHide", function(self)
+    ShoppingTooltip1:Hide();
+    ShoppingTooltip2:Hide();
+    self.suppressAutomaticCompareItem = false;
+end);
 
 -- Blizzard's Camelot slot tooltip: the slot's OnEnter script is bound to the ORIGINAL function (XML function=), so a
 -- hooksecurefunc on the global only sees the periodic refresh (UpdateTooltip -> PaperDollItemSlotButton_OnUpdate),
--- which looks the global up at run time.
+-- which looks the global up at run time. ItemUtil.DisplayEquipSlotTooltip suppresses the automatic comparison.
 function PaperDollItemSlotButton_OnEnter(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT");
+    GameTooltip.suppressAutomaticCompareItem = true;
     GameTooltip:SetInventoryItem("player", self:GetID());
 end
 local PaperDollItemSlotButton_OnEnter_Original = PaperDollItemSlotButton_OnEnter;

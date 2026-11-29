@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.1
+
+- Item tooltips show one item again: hovering an equipment slot shows only that item
+- Hover quick bars: an option shows beside it only the item worn in that slot ("Equipped", with the stat changes), never the other ring or trinket, also with Shift or "always compare items"
+- Removed the L-Alt set comparison and its two options: GearQuipper no longer puts a set's items beside item tooltips; bag items compare with your worn gear the usual way (Shift)
+- Item tooltips name an item's sets on one line: "Saved set: Tank" ("Saved sets: Tank, DPS") instead of "GearQuipper set(s):" with the names on the right; "Expected Item:" is on one line too
+- The current set label now sits above the head slot: a small "Current set" caption in the set's state colour (gold complete, red incomplete, blue manual changes kept) over the set name in its set colour
+
 ## 1.0.0
 
 First public release of GearQuipper Forever on CurseForge, for WoW Forever.

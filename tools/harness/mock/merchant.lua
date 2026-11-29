@@ -298,6 +298,32 @@ C_Item.GetItemLinkByGUID = function(guid)
     local inst = findByGUID(guid);
     return inst and H.itemLink(inst);
 end
+
+-- The stat changes of item {guid | hyperlink} against equippedItem (and pairedItem, lost too): one line naming them,
+-- so a scenario sees which items were compared (the client lists stat differences).
+C_TooltipComparison = {
+    GetItemComparisonDelta = function(item, equippedItem, pairedItem, addPairedStats)
+        if type(item) ~= "table" or type(equippedItem) ~= "table" or
+            (pairedItem ~= nil and type(pairedItem) ~= "table") or
+            (addPairedStats ~= nil and type(addPairedStats) ~= "boolean") then
+            error("Usage: C_TooltipComparison.GetItemComparisonDelta(comparisonItem, equippedItem [, pairedItem, addPairedStats])", 2);
+        end
+        local function nameOf(comparisonItem)
+            local inst = comparisonItem.guid and findByGUID(comparisonItem.guid);
+            if inst then
+                return inst.item.name;
+            end
+            local def = comparisonItem.hyperlink and H.parseItemArg(comparisonItem.hyperlink);
+            return def and def.name;
+        end
+        local name, equippedName = nameOf(item), nameOf(equippedItem);
+        local pairedName = pairedItem and nameOf(pairedItem);
+        if name and equippedName and name ~= equippedName then
+            return {name .. " instead of " .. equippedName .. (pairedName and (" and " .. pairedName) or "")};
+        end
+        return {};
+    end,
+};
 C_Item.GetItemLocation = function(guid)
     local _, loc = findByGUID(guid);
     return loc and toItemLocation(loc);

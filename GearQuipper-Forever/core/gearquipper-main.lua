@@ -143,30 +143,6 @@ local function IsSwitchEcho(slotId)
                c:GetItemString(slotId) == switchEchoSlots[slotId];
 end
 
-function c:GetNextSetName(seedName)
-    local setNames = c:LoadSetNames();
-    if setNames then
-        if not seedName then
-            return setNames[1];
-        end
-
-        for i, setName in ipairs(setNames) do
-            if setName == seedName then
-                local result;
-                if i == #setNames then
-                    result = nil;
-                else
-                    result = setNames[i + 1];
-                end
-                if result == c:LoadCurrentSetName() then
-                    return c:GetNextSetName(result);
-                end
-                return result;
-            end
-        end
-    end
-end
-
 -- command handling
 SLASH_GEARQUIPPER1 = "/gq";
 local CMD_DEBUG = "debug";
@@ -665,7 +641,7 @@ local function RegisterPlayerEvents(...)
     end
 end
 
-RegisterEvents("ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "TRADE_SKILL_SHOW", "MODIFIER_STATE_CHANGED");
+RegisterEvents("ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "TRADE_SKILL_SHOW");
 
 -- event bindings
 RegisterEvents("PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "SPELL_UPDATE_USABLE", "MIRROR_TIMER_START",
@@ -732,28 +708,6 @@ c.eventFrame:HookScript("OnEvent", function(self, event, arg1, arg2, arg3)
         "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_CHANNEL_STOP" then
         ReleaseEnchantSnapshot();
         c:SpellCastEnd();
-    elseif event == "MODIFIER_STATE_CHANGED" then
-        if arg1 == "LALT" and GQ_OPTIONS[c.OPT_SET_ITEM_COMPARISON] and not c:IsSwitching() then
-            if GameTooltip:IsVisible() and arg2 == 1 then
-                local ok, _, itemLink = pcall(GameTooltip.GetItem, GameTooltip);
-                if ok and itemLink and not c:IsSecret(itemLink) then
-                    local comparisonSetName = c:LoadComparisonSetName();
-                    if not comparisonSetName or c:GetGqTooltip():IsVisible() then
-                        comparisonSetName = c:GetNextSetName(comparisonSetName);
-                    end
-                    if comparisonSetName then
-                        if c:ShowSetItemComparison(itemLink, comparisonSetName) then
-                            c:SaveComparisonSetName(comparisonSetName);
-                        end
-                    else
-                        c:HideGqTooltips();
-                        if c:GetItemSlots(itemLink) then
-                            c:SaveComparisonSetName(comparisonSetName);
-                        end
-                    end
-                end
-            end
-        end
     elseif event == "UNIT_INVENTORY_CHANGED" then
         if landing then
             landing.inventoryChanged = true;

@@ -35,10 +35,23 @@ end
 local GOLD = hexOf(1, 0.82, 0);
 
 -- right text of the tooltip line whose left text is `left`, and the line index
-local function tooltipLine(left)
+-- GQ's "Expected Item:" line (one line, the item right after the red label): the item part and index
+local function expectedLine()
+    local prefix = "|cffff0000Expected Item:|r ";
     for i = 1, GameTooltip:NumLines() do
-        if _G["GameTooltipTextLeft" .. i]:GetText() == left then
-            return _G["GameTooltipTextRight" .. i]:GetText(), i;
+        local text = _G["GameTooltipTextLeft" .. i]:GetText() or "";
+        if text:sub(1, #prefix) == prefix then
+            return text:sub(#prefix + 1), i, _G["GameTooltipTextRight" .. i]:GetText();
+        end
+    end
+end
+
+-- GQ's set line ("Saved set: ..." / "Saved sets: ...", one line, nothing on the right): its text and index
+local function setLine()
+    for i = 1, GameTooltip:NumLines() do
+        local text = _G["GameTooltipTextLeft" .. i]:GetText() or "";
+        if text:find("^Saved sets?: ") then
+            return text, i, _G["GameTooltipTextRight" .. i]:GetText();
         end
     end
 end
@@ -112,17 +125,20 @@ local function brokerTooltip()
     return tooltipTexts();
 end
 
--- the label shows <prefix>Current set: "<|cff..name|r><prefix>"
+local function textHex(fontString)
+    local r, g, b = fontString:GetTextColor();
+    return string.format("%02x%02x%02x", math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5),
+        math.floor(b * 255 + 0.5));
+end
+
+-- the label: caption "Current set" in its state colour (returned as "|cffrrggbb"), the name below in the set colour
+-- (white without one)
 local function assertLabel(H, gq, setName, hex, msg)
-    local text = GQ_PaperDollLabel.text:GetText();
-    local prefix = text:match("^(|cff%x%x%x%x%x%x)");
-    H.assertTrue(prefix, msg .. ": label starts with its state colour");
-    if hex then
-        H.assertEq(text, prefix .. "Current set: \"|cff" .. hex .. setName .. "|r" .. prefix .. "\"", msg);
-    else
-        H.assertEq(text, prefix .. "Current set: \"" .. setName .. "\"", msg);
-    end
-    return prefix;
+    local label = GQ_PaperDollLabel;
+    H.assertEq(label.caption:GetText(), "Current set", msg .. ": caption");
+    H.assertEq(label.name:GetText(), setName, msg .. ": name, no quotes");
+    H.assertEq(textHex(label.name), hex or "ffffff", msg .. ": name colour");
+    return "|cff" .. textHex(label.caption);
 end
 
 return {
@@ -238,23 +254,25 @@ return {
 
         -- bag item tooltip: coloured names (an item of DPS only)
         hoverBag(H, "headB");
-        local line, index = tooltipLine("GearQuipper set(s):");
-        H.assertEq(line, "|cff" .. SKY .. "DPS|r", "bag item: coloured set name");
+        local line, index, right = setLine();
+        H.assertEq(line, "Saved set: |cff" .. SKY .. "DPS|r", "bag item: one set, coloured, on one line");
+        H.assertFalse(right and right ~= "", "nothing on the right side");
         H.assertEq(tooltipTexts()[index - 1], " ", "spacer before the set line");
         GameTooltip:Hide();
 
         -- worn item tooltip: the set line too (the shared neck: every set, sorted, each in its colour)
         hoverWorn(H, CharacterNeckSlot);
-        line, index = tooltipLine("GearQuipper set(s):");
-        H.assertEq(line, "|cff" .. SKY .. "DPS|r, Default, |cff" .. PINK .. "Lost|r, |cff" .. MINT .. "Tank|r",
-            "worn item: every set, coloured (Default has none)");
+        line, index, right = setLine();
+        H.assertEq(line, "Saved sets: |cff" .. SKY .. "DPS|r, Default, |cff" .. PINK .. "Lost|r, |cff" .. MINT ..
+            "Tank|r", "worn item: every set, coloured (Default has none)");
+        H.assertFalse(right and right ~= "", "nothing on the right side");
         H.assertEq(tooltipTexts()[index - 1], " ", "spacer before the set line");
-        H.assertFalse(tooltipLine("|cffff0000Expected Item:|r"), "no mismatch on the neck");
+        H.assertFalse(expectedLine(), "no mismatch on the neck");
         leaveWorn(H, CharacterNeckSlot);
         -- an uncoloured set reads plain
         H.assertTrue(gq:SaveSetColor("Lost", nil));
         hoverWorn(H, CharacterNeckSlot);
-        H.assertEq(tooltipLine("GearQuipper set(s):"), "|cff" .. SKY .. "DPS|r, Default, Lost, |cff" .. MINT .. "Tank|r");
+        H.assertEq((setLine()), "Saved sets: |cff" .. SKY .. "DPS|r, Default, Lost, |cff" .. MINT .. "Tank|r");
         leaveWorn(H, CharacterNeckSlot);
         H.assertTrue(gq:SaveSetColor("Lost", PINK));
 
@@ -264,10 +282,11 @@ return {
         H.advance(0.5);
         H.assertEquipped(11, "ringC");
         hoverWorn(H, CharacterFinger0Slot);
-        line, index = tooltipLine("GearQuipper set(s):");
-        H.assertEq(line, "|cff" .. SKY .. "DPS|r", "worn ring of DPS");
-        local expected, expectedIndex = tooltipLine("|cffff0000Expected Item:|r");
-        H.assertEq(expected, gq:GetItemLink(gq:LoadSlot(11, "Tank")), "Expected Item kept");
+        line, index = setLine();
+        H.assertEq(line, "Saved set: |cff" .. SKY .. "DPS|r", "worn ring of DPS");
+        local expected, expectedIndex, expectedRight = expectedLine();
+        H.assertEq(expected, gq:GetItemLink(gq:LoadSlot(11, "Tank")), "Expected Item kept, on one line");
+        H.assertFalse(expectedRight and expectedRight ~= "", "Expected Item: nothing on the right side");
         H.assertEq(expectedIndex, index + 1, "right below the set line");
         H.assertEq(tooltipTexts()[index - 1], " ");
         leaveWorn(H, CharacterFinger0Slot);
@@ -282,8 +301,8 @@ return {
         H.playerEquip("twinRing", 11);
         H.advance(0.5);
         hoverWorn(H, CharacterFinger0Slot);
-        H.assertFalse(tooltipLine("GearQuipper set(s):"), "no set line for an item in no set");
-        expected, expectedIndex = tooltipLine("|cffff0000Expected Item:|r");
+        H.assertFalse(setLine(), "no set line for an item in no set");
+        expected, expectedIndex = expectedLine();
         H.assertTrue(expected and tooltipTexts()[expectedIndex - 1] == " ", "Expected Item with its spacer");
         leaveWorn(H, CharacterFinger0Slot);
         H.playerEquip("ringA", 11);

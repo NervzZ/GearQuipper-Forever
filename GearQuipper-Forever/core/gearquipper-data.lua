@@ -13,7 +13,6 @@ local FIELD_EVENTS_ENABLED = "FIELD_EVENTS_ENABLED";
 local FIELD_INVENTORY = "FIELD_INVENTORY";
 local FIELD_BANK = "FIELD_BANK";
 local FIELD_IGNOREDSLOTS = "FIELD_IGNOREDSLOTS";
-local FIELD_COMPARISON_SETNAME = "FIELD_COMPARISON_SETNAME";
 
 -- set fields
 local FIELD_SHOWCLOAK = "FIELD_SHOWCLOAK";
@@ -30,6 +29,8 @@ local FIELD_COLOR = "FIELD_COLOR"; -- "rrggbb"
 
 -- set fields written by GearQuipper v54 for features that do not exist on Forever (action bars, key bindings)
 local OBSOLETE_SET_FIELDS = {"FIELD_ACTIONSLOTS", "FIELD_OPT_ACTIONSLOTS", "FIELD_KEYBINDINGS"};
+-- character fields of dropped features (the L-Alt set comparison)
+local OBSOLETE_CHAR_FIELDS = {"FIELD_COMPARISON_SETNAME"};
 
 -- misc fields
 c.FIELD_ID = "FIELD_ID";
@@ -54,6 +55,10 @@ function c:InitDatabase()
         GQ_DATA[c:GetRealmName()][c:GetCharName()][FIELD_BANK] or {};
     GQ_DATA[c:GetRealmName()][c:GetCharName()][FIELD_IGNOREDSLOTS] =
         GQ_DATA[c:GetRealmName()][c:GetCharName()][FIELD_IGNOREDSLOTS] or {};
+
+    for _, field in ipairs(OBSOLETE_CHAR_FIELDS) do
+        GQ_DATA[c:GetRealmName()][c:GetCharName()][field] = nil;
+    end
 
     -- every set needs its slot tables; sets saved by v54 may also carry data of dropped features
     local sets = GQ_DATA[c:GetRealmName()][c:GetCharName()][FIELD_SETS];
@@ -440,14 +445,6 @@ function c:DisableBindings(setName)
 end
 
 ----- [ other ] -----
-
-function c:SaveComparisonSetName(setName)
-    GQ_DATA[c:GetRealmName()][c:GetCharName()][FIELD_COMPARISON_SETNAME] = setName;
-end
-
-function c:LoadComparisonSetName()
-    return GQ_DATA[c:GetRealmName()][c:GetCharName()][FIELD_COMPARISON_SETNAME];
-end
 
 function c:SaveCloakAndHelmet(setName, notify)
     c:DebugPrint("SaveCloakAndHelmet", setName, notify);
