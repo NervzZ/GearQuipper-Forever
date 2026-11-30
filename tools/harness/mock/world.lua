@@ -254,12 +254,20 @@ end
 function IsLeftAltKeyDown()
     return H.modifiers.alt;
 end
--- SHOWITEMFLYOUT defaults to Alt on the paper doll
+-- SHOWITEMFLYOUT defaults to Alt on the paper doll, COMPAREITEMS to Shift
 function IsModifiedClick(action)
     if action == "SHOWITEMFLYOUT" then
         return H.modifiers.alt;
+    elseif action == "COMPAREITEMS" then
+        return H.modifiers.shift;
     end
     return false;
+end
+-- console variables a scenario sets (H.cvars.alwaysCompareItems = "1")
+H.cvars = {};
+function GetCVarBool(name)
+    local value = H.cvars[name];
+    return value == "1" or value == true;
 end
 function IsModifierKeyDown()
     return H.modifiers.shift or H.modifiers.ctrl or H.modifiers.alt;

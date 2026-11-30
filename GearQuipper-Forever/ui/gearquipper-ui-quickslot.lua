@@ -349,10 +349,93 @@ local function LayoutQuickBar(quickBar, count)
     LayoutFlyoutBackground(quickBar, count);
 end
 
+-- Beside a hovered quick slot: the item worn in the bar's slot, in Blizzard's comparison look (the template's
+-- "Equipped" header, the stat changes). Blizzard's own comparison would list every slot the item fits.
+local equippedTooltip;
+local COMPARE_HEADER_PADDING = 30; -- TooltipComparisonManager.lua
+
+local function HideEquippedTooltip()
+    if equippedTooltip then
+        equippedTooltip:Hide();
+    end
+end
+
+-- On the side of the item tooltip with room for it, the way Blizzard places its comparison (top edges aligned).
+-- Measured in UIParent units: tooltips can have their own scale.
+local function AnchorBesideTooltip(tooltip, anchor)
+    tooltip:ClearAllPoints();
+    local left, right = c:SafeCall(anchor.GetLeft, anchor), c:SafeCall(anchor.GetRight, anchor);
+    local toParent = anchor:GetEffectiveScale() / UIParent:GetEffectiveScale();
+    local width = (tooltip:GetWidth() or 0) * tooltip:GetEffectiveScale() / UIParent:GetEffectiveScale();
+    local roomLeft = (left or 0) * toParent;
+    local roomRight = (c:SafeCall(UIParent.GetWidth, UIParent) or GetScreenWidth()) - (right or 0) * toParent;
+    if width <= roomRight or roomRight >= roomLeft then
+        tooltip:SetPoint("TOPLEFT", anchor, "TOPRIGHT");
+    else
+        tooltip:SetPoint("TOPRIGHT", anchor, "TOPLEFT");
+    end
+end
+
+local function ShowEquippedTooltip(quickSlot)
+    local slotId = quickSlot.gqSlotId;
+    if not equippedTooltip then
+        equippedTooltip = CreateFrame("GameTooltip", "GQ_EquippedTooltip", UIParent, "ShoppingTooltipTemplate");
+    end
+    local tooltip = equippedTooltip;
+    tooltip:SetOwner(GameTooltip, "ANCHOR_NONE");
+    if not tooltip:SetInventoryItem("player", slotId) then
+        tooltip:Hide();
+        return;
+    end
+
+    -- after the item: clearing the tooltip hides the header
+    local header = tooltip.CompareHeader;
+    if header then
+        header.Label:SetText(EQUIPPED);
+        header:SetWidth((header.Label:GetWidth() or 0) + COMPARE_HEADER_PADDING);
+        header:Show();
+    end
+
+    -- an item worn in the other slot only swaps places: no stat changes to list
+    if not quickSlot.equippedSlotId then
+        local itemLocation = quickSlot.bagId and ItemLocation:CreateFromBagAndSlot(quickSlot.bagId, quickSlot.bagSlotId);
+        local pairedSlotId;
+        if slotId == INVSLOT_MAINHAND and GetInventoryItemID("player", INVSLOT_OFFHAND) and
+            select(4, c:GetItemInfoInstant(quickSlot.link or quickSlot.itemString)) == "INVTYPE_2HWEAPON" then
+            pairedSlotId = INVSLOT_OFFHAND; -- a two-hander takes the off hand's item off too
+        end
+        local delta = c:GetItemComparisonDelta(slotId, itemLocation, quickSlot.link, pairedSlotId);
+        if delta then
+            GameTooltip_AddBlankLineToTooltip(tooltip);
+            GameTooltip_AddNormalLine(tooltip, pairedSlotId and ITEM_DELTA_MULTIPLE_COMPARISON_DESCRIPTION or
+                ITEM_DELTA_DESCRIPTION);
+            for _, line in ipairs(delta) do
+                GameTooltip_AddHighlightLine(tooltip, line);
+            end
+        end
+    end
+    tooltip:Show();
+    AnchorBesideTooltip(tooltip, GameTooltip);
+end
+
+-- Blizzard compares the hovered item with every slot it fits (on Shift, or always with alwaysCompareItems); while
+-- the equipped tooltip shows the bar's own slot, that comparison goes. Hide only: nothing is written on these frames.
+local function HideBlizzardComparisonOnQuickSlot(shoppingTooltip)
+    if equippedTooltip and equippedTooltip:IsShown() and c:IsQuickSlot(GameTooltip:GetOwner()) then
+        shoppingTooltip:Hide();
+    end
+end
+local blizzardComparisonTooltips = {ShoppingTooltip1, ShoppingTooltip2};
+for _, shoppingTooltip in ipairs(blizzardComparisonTooltips) do
+    shoppingTooltip:HookScript("OnShow", HideBlizzardComparisonOnQuickSlot);
+end
+GameTooltip:HookScript("OnHide", HideEquippedTooltip);
+
 -- Quick slots are the intrinsic ItemButton (not secure: they equip from Lua and must hide in combat).
 function c:CreateQuickSlot(slotId, index)
     local quickBar = quickBars[slotId];
     local frame = CreateFrame("ItemButton", "GQ_QuickSlot_" .. slotId .. "_" .. index, quickBar);
+    frame.gqSlotId = slotId;
     -- no quick-slot frame art: the bar's background holds the buttons, the rarity ring (IconBorder) marks them
     frame:ClearNormalTexture();
     frame:ClearPushedTexture();
@@ -370,10 +453,18 @@ function c:CreateQuickSlot(slotId, index)
             GameTooltip:SetOwner(self, "ANCHOR_TOPRIGHT");
             GameTooltip:SetHyperlink(self.link or self.itemString);
             GameTooltip:Show();
+            ShowEquippedTooltip(self);
+            -- Blizzard may have compared already, inside SetHyperlink
+            for _, shoppingTooltip in ipairs(blizzardComparisonTooltips) do
+                if shoppingTooltip:IsShown() then
+                    HideBlizzardComparisonOnQuickSlot(shoppingTooltip);
+                end
+            end
         end
     end);
     frame:SetScript("OnLeave", function()
         GameTooltip:Hide();
+        HideEquippedTooltip();
     end);
     frame:SetScript("OnClick", function(self, button)
         if button == "LeftButton" and self.itemString then
@@ -570,6 +661,14 @@ function c:OpenQuickBar(slotId)
             end
         end);
     end
+end
+
+function c:IsQuickSlot(frame)
+    if not quickBars or not frame or (frame.IsForbidden and frame:IsForbidden()) then
+        return false;
+    end
+    local quickBar = frame.gqSlotId and quickBars[frame.gqSlotId];
+    return quickBar ~= nil and frame:GetParent() == quickBar;
 end
 
 -- Quick slots are plain (not secure) buttons, so bars can also close in combat and after death.

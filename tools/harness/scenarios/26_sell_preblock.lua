@@ -379,7 +379,7 @@ local function moving(H, gq)
     H.assertTrue(GameTooltip:IsShown(), "tooltip shown");
     H.assertEq(GameTooltip:GetOwner(), hovered, "owned by GQ's button");
     H.assertEq(select(3, GameTooltip:GetItem()), helm.id, "the helm's tooltip");
-    H.assertTrue(tooltipHas("GearQuipper set(s):"), "set line in the tooltip");
+    H.assertTrue(tooltipHas("Saved set"), "set line in the tooltip");
     H.leaveBagSlot();
     H.assertFalse(GameTooltip:IsShown(), "hidden on leave");
 

@@ -452,6 +452,38 @@ function c:AddItemTooltipPostCall(fn)
     return false;
 end
 
+local function GetItemGUIDAt(itemLocation)
+    if itemLocation and C_Item and c:SafeCall(C_Item.DoesItemExist, itemLocation) then
+        return c:SafeCall(C_Item.GetItemGUID, itemLocation);
+    end
+end
+
+-- Blizzard's stat-change lines ("If you replace this item ...") for putting an item into slotId instead of the one
+-- worn there. The item is an ItemLocation (bag or equipment slot), else its link. pairedSlotId: a second worn item
+-- that is lost too (the off hand under a two-hander), as Blizzard's WithBothHands comparison. nil: nothing to list.
+function c:GetItemComparisonDelta(slotId, itemLocation, itemLink, pairedSlotId)
+    local api = C_TooltipComparison and C_TooltipComparison.GetItemComparisonDelta;
+    if not api or not ItemLocation then
+        return nil;
+    end
+    local equippedGUID = GetItemGUIDAt(ItemLocation:CreateFromEquipmentSlot(slotId));
+    local itemGUID = GetItemGUIDAt(itemLocation);
+    local item = (itemGUID and {guid = itemGUID}) or (itemLink and {hyperlink = itemLink});
+    if not equippedGUID or not item then
+        return nil;
+    end
+    local pairedGUID = pairedSlotId and GetItemGUIDAt(ItemLocation:CreateFromEquipmentSlot(pairedSlotId));
+    local delta;
+    if pairedGUID then
+        delta = c:SafeCall(api, item, {guid = equippedGUID}, {guid = pairedGUID}, false);
+    else
+        delta = c:SafeCall(api, item, {guid = equippedGUID});
+    end
+    if type(delta) == "table" and #delta > 0 then
+        return delta;
+    end
+end
+
 ---------------------------------------------------------------------------
 -- frames
 ---------------------------------------------------------------------------

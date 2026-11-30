@@ -15,7 +15,6 @@ local lblFeatures;
 local lblSaveChanges, chSaveAlways, chSaveCharMenu, chSaveGqMenu, chSaveNever;
 local saveChangesButtons = {};
 local chIgnoreManuallySwitchedItems;
-local chSetItemComparison, chSetItemComparison_ShowHint;
 local chProtectSell, chProtectDelete;
 
 local lblVisualSettings;
@@ -31,7 +30,8 @@ local btnReset;
 -- dead options
 local OBSOLETE_OPTIONS = {"OPT_SAVECHANGES_ACTIONSLOTS", "OPT_AUTOUPRANKSPELLS", "OPT_AUTOUPRANKSPELLS_ALLRANKS",
                           "OPT_SCRIPTEDITORENABLED", "OPT_ACTIONBARS", "OPT_MOUNTING_CRUSADER_AURA", "OPT_SLOTSTATES",
-                          "OPT_ACTIONBARS_SHOW_CONFIRMATION_ON_FIRST_TALENT_CHANGE"};
+                          "OPT_ACTIONBARS_SHOW_CONFIRMATION_ON_FIRST_TALENT_CHANGE", "OPT_SET_ITEM_COMPARISON",
+                          "OPT_SET_ITEM_COMPARISON_SHOW_HINT"};
 
 local function RefreshOptionsPanel()
     syncing = true;
@@ -41,9 +41,6 @@ local function RefreshOptionsPanel()
     end
 
     chIgnoreManuallySwitchedItems:SetChecked(GQ_OPTIONS[c.OPT_IGNOREMANUALITEMS]);
-    chSetItemComparison:SetChecked(GQ_OPTIONS[c.OPT_SET_ITEM_COMPARISON]);
-    chSetItemComparison_ShowHint:SetChecked(GQ_OPTIONS[c.OPT_SET_ITEM_COMPARISON_SHOW_HINT]);
-    c:SetCheckboxEnabled(chSetItemComparison_ShowHint, GQ_OPTIONS[c.OPT_SET_ITEM_COMPARISON] and true or false);
     chProtectSell:SetChecked(GQ_OPTIONS[c.OPT_PROTECT_SELL]);
     chProtectDelete:SetChecked(GQ_OPTIONS[c.OPT_PROTECT_DELETE]);
 
@@ -139,20 +136,6 @@ local function BuildOptionsPanel()
         end);
     optionsPanel.elementIndex = optionsPanel.elementIndex + 1;
 
-    chSetItemComparison = CreateOptionToggle(c.OPT_SET_ITEM_COMPARISON,
-        c:GetText("Set item comparison tooltips (L-Alt)"), nil, function(self)
-            c:SetCheckboxEnabled(chSetItemComparison_ShowHint, self:GetChecked(), true);
-            if not self:GetChecked() then
-                GQ_OPTIONS[c.OPT_SET_ITEM_COMPARISON_SHOW_HINT] = false;
-            end
-        end);
-    optionsPanel.elementIndex = optionsPanel.elementIndex + 1;
-
-    chSetItemComparison_ShowHint = CreateOptionToggle(c.OPT_SET_ITEM_COMPARISON_SHOW_HINT,
-        c:GetText("Show hint on item tooltip (\"%s\")", c:GetText("Press L-Alt to cycle through sets.")),
-        optionsPanel.margin);
-    optionsPanel.elementIndex = optionsPanel.elementIndex + 1;
-
     chProtectSell = CreateOptionToggle(c.OPT_PROTECT_SELL, c:GetText("Protect set items from selling"), nil,
         function()
             c:RefreshSellBlock();
@@ -244,8 +227,6 @@ function c:InitOptions()
     c.OPT_VERSION = "OPT_VERSION";
 
     c.OPT_IGNOREMANUALITEMS = "OPT_IGNOREMANUALITEMS";
-    c.OPT_SET_ITEM_COMPARISON = "OPT_SET_ITEM_COMPARISON";
-    c.OPT_SET_ITEM_COMPARISON_SHOW_HINT = "OPT_SET_ITEM_COMPARISON_SHOW_HINT";
     c.OPT_PROTECT_SELL = "OPT_PROTECT_SELL";
     c.OPT_PROTECT_DELETE = "OPT_PROTECT_DELETE";
 
@@ -304,14 +285,6 @@ function c:InitOptions()
 
     if GQ_OPTIONS[c.OPT_IGNOREMANUALITEMS] == nil then
         GQ_OPTIONS[c.OPT_IGNOREMANUALITEMS] = false;
-    end
-
-    if GQ_OPTIONS[c.OPT_SET_ITEM_COMPARISON] == nil then
-        GQ_OPTIONS[c.OPT_SET_ITEM_COMPARISON] = true;
-    end
-
-    if GQ_OPTIONS[c.OPT_SET_ITEM_COMPARISON_SHOW_HINT] == nil then
-        GQ_OPTIONS[c.OPT_SET_ITEM_COMPARISON_SHOW_HINT] = true;
     end
 
     if GQ_OPTIONS[c.OPT_PROTECT_SELL] == nil then
