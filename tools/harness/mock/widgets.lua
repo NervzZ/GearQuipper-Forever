@@ -362,6 +362,74 @@ function H.framesRegisteredFor(event)
 end
 
 ---------------------------------------------------------------------------
+-- layout (opt-in: H.layout = true). GetLeft/GetRight/GetTop/GetBottom/GetCenter/GetRect resolve the anchors
+-- against UIParent = H.SCREEN, like the client: an edge that cannot be resolved (no anchors) is nil. Off, every
+-- edge is 0 as before. Scale is not modelled. H.setRect pins a frame's rect (left, bottom, width, height).
+---------------------------------------------------------------------------
+H.layout = false;
+H.SCREEN = {0, 0, 1920, 1080};
+local POINT_X = {TOPLEFT = 0, LEFT = 0, BOTTOMLEFT = 0, TOP = 0.5, CENTER = 0.5, BOTTOM = 0.5, TOPRIGHT = 1,
+    RIGHT = 1, BOTTOMRIGHT = 1};
+local POINT_Y = {TOPLEFT = 1, TOP = 1, TOPRIGHT = 1, LEFT = 0.5, CENTER = 0.5, RIGHT = 0.5, BOTTOMLEFT = 0,
+    BOTTOM = 0, BOTTOMRIGHT = 0};
+
+-- one axis: anchors at fractions 0 / 0.5 / 1 of the frame; two different fractions fix the size, else size
+local function solveAxis(constraints, size)
+    local a = constraints[1];
+    if not a then
+        return nil;
+    end
+    for i = 2, #constraints do
+        local b = constraints[i];
+        if b[1] ~= a[1] then
+            size = (b[2] - a[2]) / (b[1] - a[1]);
+            break;
+        end
+    end
+    return a[2] - a[1] * size, size;
+end
+
+function H.setRect(obj, left, bottom, width, height)
+    P[obj].rect = {left, bottom, width, height};
+end
+
+function H.layoutRect(obj, depth)
+    if not H.layout then
+        return nil;
+    end
+    local p = P[obj];
+    if p.rect then
+        return p.rect;
+    end
+    if obj == rawget(_G, "UIParent") then
+        return H.SCREEN;
+    end
+    depth = depth or 0;
+    if depth > 30 or #p.points == 0 then
+        return nil;
+    end
+    local xs, ys = {}, {};
+    for _, pt in ipairs(p.points) do
+        local relativeTo = pt[2] or p.parent;
+        local r = relativeTo and H.layoutRect(relativeTo, depth + 1);
+        if not r then
+            return nil;
+        end
+        local point, relativePoint = pt[1], pt[3] or pt[1];
+        local ax = r[1] + r[3] * POINT_X[relativePoint] + (pt[4] or 0);
+        local ay = r[2] + r[4] * POINT_Y[relativePoint] + (pt[5] or 0);
+        xs[#xs + 1] = {POINT_X[point], ax};
+        ys[#ys + 1] = {POINT_Y[point], ay};
+    end
+    local left, width = solveAxis(xs, p.width or 0);
+    local bottom, height = solveAxis(ys, p.height or 0);
+    if not (left and bottom) then
+        return nil;
+    end
+    return {left, bottom, width, height};
+end
+
+---------------------------------------------------------------------------
 -- method tables
 ---------------------------------------------------------------------------
 local function regionCommon()
@@ -503,22 +571,37 @@ local function regionCommon()
         IsMouseOver = function(self)
             return P[self] ~= nil and P[self].mouseOver == true;
         end,
-        GetCenter = function()
-            return 0, 0;
+        GetCenter = function(self)
+            local r = H.layoutRect(self);
+            if r then
+                return r[1] + r[3] / 2, r[2] + r[4] / 2;
+            end
+            return H.layout and nil or 0, H.layout and nil or 0;
         end,
-        GetLeft = function()
-            return 0;
+        GetLeft = function(self)
+            local r = H.layoutRect(self);
+            return r and r[1] or (not H.layout and 0 or nil);
         end,
-        GetRight = function()
-            return 0;
+        GetRight = function(self)
+            local r = H.layoutRect(self);
+            return r and r[1] + r[3] or (not H.layout and 0 or nil);
         end,
-        GetTop = function()
-            return 0;
+        GetTop = function(self)
+            local r = H.layoutRect(self);
+            return r and r[2] + r[4] or (not H.layout and 0 or nil);
         end,
-        GetBottom = function()
-            return 0;
+        GetBottom = function(self)
+            local r = H.layoutRect(self);
+            return r and r[2] or (not H.layout and 0 or nil);
         end,
         GetRect = function(self)
+            local r = H.layoutRect(self);
+            if r then
+                return r[1], r[2], r[3], r[4];
+            end
+            if H.layout then
+                return nil;
+            end
             return 0, 0, P[self].width, P[self].height;
         end,
         SetParentKey = function(self, key)

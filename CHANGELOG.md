@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2
+
+- The GearQuipper panel docks right beside the character window again with EllesmereUI 10.0.3, whose character tabs now run as a row under the window ("Use Side Tabs" off); it had opened a whole window width too far to the right. An open bank no longer gets pushed that far either
+
 ## 1.0.1
 
 - Item tooltips show one item again: hovering an equipment slot shows only that item

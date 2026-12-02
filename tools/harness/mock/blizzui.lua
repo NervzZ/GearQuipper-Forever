@@ -322,16 +322,26 @@ WorldFrame = frame("Frame", "WorldFrame");
 CharacterFrame = frame("Frame", "CharacterFrame", UIParent, true);
 CharacterFrame.LeftPaneHost = frame("Frame", "CharacterFrameLeftPaneHost", CharacterFrame);
 CharacterFrame.RightPaneHost = frame("Frame", "CharacterFrameRightPaneHost", CharacterFrame);
+-- side tabs: a 64 px container on the window's right edge, the tabs (narrower) stacked inside (UpdateTabLayout)
 CharacterFrame.ModeTabs = frame("Frame", "CharacterFrameModeTabs", CharacterFrame);
+CharacterFrame.ModeTabs:SetSize(64, 384);
+CharacterFrame.ModeTabs:SetPoint("TOPLEFT", CharacterFrame, "TOPRIGHT", 0, -30);
 CharacterFrame.ModeTabs.Tabs = {};
 for i, key in ipairs({"CharacterTab", "ReputationTab", "SkillsTab", "PvPTab", "CurrencyTab", "StatisticsTab"}) do
     local tab = frame("Button", "CharacterFrameModeTab" .. i, CharacterFrame.ModeTabs);
-    P[tab].id, P[tab].width = i, 40;
+    P[tab].id = i;
+    tab:SetSize(40, 40);
+    local previous = CharacterFrame.ModeTabs.Tabs[i - 1];
+    if previous then
+        tab:SetPoint("TOPLEFT", previous, "BOTTOMLEFT", 0, -2);
+    else
+        tab:SetPoint("TOPLEFT", CharacterFrame.ModeTabs, "TOPLEFT");
+    end
     CharacterFrame.ModeTabs[key] = tab;
     CharacterFrame.ModeTabs.Tabs[i] = tab;
 end
-P[CharacterFrame.ModeTabs].width = 40;
 PaperDollFrame = frame("Frame", "PaperDollFrame", CharacterFrame);
+PaperDollFrame:SetAllPoints(CharacterFrame);
 PaperDollItemsFrame = frame("Frame", "PaperDollItemsFrame", PaperDollFrame);
 CharacterModelScene = frame("ModelScene", "CharacterModelScene", PaperDollFrame);
 PaperDollFrame.EquipmentManagerPane = frame("Frame", nil, PaperDollFrame, true);

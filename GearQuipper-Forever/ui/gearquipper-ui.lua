@@ -217,14 +217,41 @@ function c:HookBlizzardFrameScripts()
     end
 end
 
+-- How far the character window's mode tabs (Character / Reputation / Skills ...) stick out of its right edge, in
+-- CharacterFrame units. Blizzard's side tabs do; EllesmereUI's bottom tab row (10.0.3, "Use Side Tabs" off) runs
+-- under the window, as wide as the window, and adds nothing.
+function c:GetCharacterTabsOverhang()
+    local characterFrame = _G["CharacterFrame"];
+    local tabs = characterFrame and characterFrame.ModeTabs;
+    if not (tabs and tabs:IsVisible()) then
+        return 0;
+    end
+
+    local frameRight = GetFrameEdge(characterFrame, "GetRight");
+    if not frameRight then
+        return tabs:GetWidth();
+    end
+    local tabsRight;
+    for _, tab in ipairs(tabs.Tabs or {}) do
+        local right = tab:IsShown() and GetFrameEdge(tab, "GetRight", characterFrame);
+        if right and (not tabsRight or right > tabsRight) then
+            tabsRight = right;
+        end
+    end
+    -- no tab laid out yet: the tab container's own edge
+    tabsRight = tabsRight or GetFrameEdge(tabs, "GetRight", characterFrame);
+    if not tabsRight then
+        return tabs:GetWidth();
+    end
+    return math.max(0, tabsRight - frameRight);
+end
+
 -- Right edge of the character window including its side tabs and the GQ panel, in the units of targetFrame.
 local function GetCharacterWindowRight(targetFrame)
     local right = GetFrameEdge(CharacterFrame, "GetRight", targetFrame);
     if right then
-        local tabs = CharacterFrame.ModeTabs;
-        if tabs and tabs:IsVisible() then
-            right = right + tabs:GetWidth() * tabs:GetEffectiveScale() / targetFrame:GetEffectiveScale();
-        end
+        right = right + c:GetCharacterTabsOverhang() * CharacterFrame:GetEffectiveScale()
+            / targetFrame:GetEffectiveScale();
         if GqUiFrame:IsVisible() then
             local gqRight = GetFrameEdge(GqUiFrame, "GetRight", targetFrame);
             if gqRight and gqRight > right then

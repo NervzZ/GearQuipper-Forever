@@ -760,36 +760,14 @@ end
 
 ----- ui frame interaction -----
 
--- Width of the character window's side tabs (Character / Reputation / Skills ...), which stick out of its right edge.
-local function GetCharacterFrameTabsWidth()
-    local characterFrame = _G["CharacterFrame"];
-    local tabs = characterFrame and characterFrame.ModeTabs;
-    if not (tabs and tabs:IsShown()) then
-        return 0;
-    end
-
-    local frameRight = c:SafeCall(characterFrame.GetRight, characterFrame);
-    local tabsRight;
-    if frameRight then
-        for _, tab in ipairs(tabs.Tabs or {}) do
-            local right = tab:IsShown() and c:SafeCall(tab.GetRight, tab);
-            if right then
-                right = right * tab:GetEffectiveScale() / characterFrame:GetEffectiveScale();
-                if not tabsRight or right > tabsRight then
-                    tabsRight = right;
-                end
-            end
-        end
-    end
-    if tabsRight and tabsRight > frameRight then
-        return tabsRight - frameRight;
-    end
-    return tabs:GetWidth();
-end
-
 function c:SetGqUiFramePosition()
     -- beside the character window, right of its side tabs (the Forever window has no transparent art margin)
-    local xOffset, yOffset = GetCharacterFrameTabsWidth() + 2, 0;
+    local characterFrame = _G["CharacterFrame"];
+    local overhang = c:GetCharacterTabsOverhang();
+    if characterFrame and overhang > 0 then
+        overhang = overhang * characterFrame:GetEffectiveScale() / GqUiFrame:GetEffectiveScale();
+    end
+    local xOffset, yOffset = overhang + 2, 0;
 
     local ecsFrame = _G[c:GetCharacterStatsFrameNames()[1]];
     if ecsFrame and ecsFrame:IsVisible() then
