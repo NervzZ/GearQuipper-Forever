@@ -393,6 +393,29 @@ function H.setRect(obj, left, bottom, width, height)
     P[obj].rect = {left, bottom, width, height};
 end
 
+-- The player drags obj with the left button by (dx, dy): OnDragStart (only for a mouse-enabled frame registered
+-- for the button), every frame that started moving goes along, OnDragStop. stop = false leaves the drag running.
+H.movingFrames = {};
+function H.drag(obj, dx, dy, stop)
+    local p = P[obj];
+    local registered = false;
+    for _, button in ipairs(p.drag or {}) do
+        registered = registered or button == "LeftButton";
+    end
+    if not (p.mouse and registered and isVisible(obj)) then
+        return false;
+    end
+    H.fireScript(obj, "OnDragStart", "LeftButton");
+    for f in pairs(H.movingFrames) do
+        local delta = P[f].moving;
+        delta[1], delta[2] = delta[1] + dx, delta[2] + dy;
+    end
+    if stop ~= false then
+        H.fireScript(obj, "OnDragStop");
+    end
+    return true;
+end
+
 function H.layoutRect(obj, depth)
     if not H.layout then
         return nil;
@@ -849,6 +872,37 @@ local frameMethods = {
     end,
     EnableMouse = function(self, v)
         P[self].mouse = v;
+    end,
+    -- moving (H.drag): StopMovingOrSizing leaves the frame on one anchor to UIParent where it was dropped, as the
+    -- client does; the client errors on StartMoving for a frame that is not movable
+    SetMovable = function(self, v)
+        P[self].movable = v and true or false;
+    end,
+    IsMovable = function(self)
+        return P[self].movable == true;
+    end,
+    StartMoving = function(self)
+        if not P[self].movable then
+            error(describe(self) .. ":StartMoving(): Frame is not movable", 2);
+        end
+        P[self].moving = {0, 0};
+        H.movingFrames[self] = true;
+    end,
+    StopMovingOrSizing = function(self)
+        local p = P[self];
+        local delta = p.moving;
+        if not delta then
+            return;
+        end
+        p.moving = nil;
+        H.movingFrames[self] = nil;
+        local r = H.layoutRect(self);
+        if r then
+            p.points = {{"BOTTOMLEFT", UIParent, "BOTTOMLEFT", r[1] + delta[1], r[2] + delta[2]}};
+        end
+    end,
+    SetDontSavePosition = function(self, v)
+        P[self].dontSavePosition = v and true or false;
     end,
     IsMouseEnabled = function(self)
         return P[self].mouse and true or false;

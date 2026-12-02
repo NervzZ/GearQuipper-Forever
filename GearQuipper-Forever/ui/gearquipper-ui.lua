@@ -246,13 +246,18 @@ function c:GetCharacterTabsOverhang()
     return math.max(0, tabsRight - frameRight);
 end
 
--- Right edge of the character window including its side tabs and the GQ panel, in the units of targetFrame.
+-- the GQ panel open in its docked spot beside the character window (not dragged elsewhere)
+local function IsPanelDocked()
+    return GqUiFrame:IsVisible() and not c:IsPanelPlaced();
+end
+
+-- Right edge of the character window including its side tabs and the docked GQ panel, in the units of targetFrame.
 local function GetCharacterWindowRight(targetFrame)
     local right = GetFrameEdge(CharacterFrame, "GetRight", targetFrame);
     if right then
         right = right + c:GetCharacterTabsOverhang() * CharacterFrame:GetEffectiveScale()
             / targetFrame:GetEffectiveScale();
-        if GqUiFrame:IsVisible() then
+        if IsPanelDocked() then
             local gqRight = GetFrameEdge(GqUiFrame, "GetRight", targetFrame);
             if gqRight and gqRight > right then
                 right = gqRight;
@@ -268,10 +273,10 @@ function c:SetFramePositions(norepeat)
         return;
     end
 
-    -- bank: moved right of the GQ panel (and back when the panel closes), only when Blizzard placed it to the
-    -- right of the character window
+    -- bank: moved right of the docked GQ panel (and back when the panel closes or is dragged away), only when
+    -- Blizzard placed it to the right of the character window
     local bankFrame = _G["BankFrame"];
-    if bankFrame and bankFrame:IsVisible() and (GqUiFrame:IsVisible() or bankFrame.gqMoved) then
+    if bankFrame and bankFrame:IsVisible() and (IsPanelDocked() or bankFrame.gqMoved) then
         local bankLeft, bankTop = GetFrameEdge(bankFrame, "GetLeft"), GetFrameEdge(bankFrame, "GetTop");
         local characterLeft = GetFrameEdge(characterFrame, "GetLeft", bankFrame);
         local xOffset = GetCharacterWindowRight(bankFrame);
@@ -279,7 +284,7 @@ function c:SetFramePositions(norepeat)
         if bankLeft and bankTop and characterLeft and xOffset and parentTop and bankLeft > characterLeft then
             bankFrame:ClearAllPoints();
             bankFrame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", xOffset + FRAME_SPACING, bankTop - parentTop);
-            bankFrame.gqMoved = GqUiFrame:IsVisible();
+            bankFrame.gqMoved = IsPanelDocked();
         end
     end
 
