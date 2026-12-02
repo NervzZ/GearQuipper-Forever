@@ -68,8 +68,7 @@ return function(H, gq)
     H.assertEq(GqUiFrame:GetHeight(), 484, "as tall as the character window");
     point, relativeTo, relativePoint, x = GqUiFrame:GetPoint(1);
     H.assertTrue(point == "TOPLEFT" and relativeTo == PaperDollFrame and relativePoint == "TOPRIGHT",
-        "docked to the paper doll's right edge");
-    H.assertEq(x, CharacterFrame.ModeTabs:GetWidth() + 2, "right of the side tabs");
+        "docked to the paper doll's right edge (offset beside the tabs: 29_panel_dock)");
     H.assertEq(#H.scrollBoxFrames(GqUiFrameSetList), 1, "one set row");
 
     -- the close button closes through ToggleUI (remembered closed)

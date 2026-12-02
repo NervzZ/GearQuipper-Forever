@@ -217,15 +217,47 @@ function c:HookBlizzardFrameScripts()
     end
 end
 
--- Right edge of the character window including its side tabs and the GQ panel, in the units of targetFrame.
+-- How far the character window's mode tabs (Character / Reputation / Skills ...) stick out of its right edge, in
+-- CharacterFrame units. Blizzard's side tabs do; EllesmereUI's bottom tab row (10.0.3, "Use Side Tabs" off) runs
+-- under the window, as wide as the window, and adds nothing.
+function c:GetCharacterTabsOverhang()
+    local characterFrame = _G["CharacterFrame"];
+    local tabs = characterFrame and characterFrame.ModeTabs;
+    if not (tabs and tabs:IsVisible()) then
+        return 0;
+    end
+
+    local frameRight = GetFrameEdge(characterFrame, "GetRight");
+    if not frameRight then
+        return tabs:GetWidth();
+    end
+    local tabsRight;
+    for _, tab in ipairs(tabs.Tabs or {}) do
+        local right = tab:IsShown() and GetFrameEdge(tab, "GetRight", characterFrame);
+        if right and (not tabsRight or right > tabsRight) then
+            tabsRight = right;
+        end
+    end
+    -- no tab laid out yet: the tab container's own edge
+    tabsRight = tabsRight or GetFrameEdge(tabs, "GetRight", characterFrame);
+    if not tabsRight then
+        return tabs:GetWidth();
+    end
+    return math.max(0, tabsRight - frameRight);
+end
+
+-- the GQ panel open in its docked spot beside the character window (not dragged elsewhere)
+local function IsPanelDocked()
+    return GqUiFrame:IsVisible() and not c:IsPanelPlaced();
+end
+
+-- Right edge of the character window including its side tabs and the docked GQ panel, in the units of targetFrame.
 local function GetCharacterWindowRight(targetFrame)
     local right = GetFrameEdge(CharacterFrame, "GetRight", targetFrame);
     if right then
-        local tabs = CharacterFrame.ModeTabs;
-        if tabs and tabs:IsVisible() then
-            right = right + tabs:GetWidth() * tabs:GetEffectiveScale() / targetFrame:GetEffectiveScale();
-        end
-        if GqUiFrame:IsVisible() then
+        right = right + c:GetCharacterTabsOverhang() * CharacterFrame:GetEffectiveScale()
+            / targetFrame:GetEffectiveScale();
+        if IsPanelDocked() then
             local gqRight = GetFrameEdge(GqUiFrame, "GetRight", targetFrame);
             if gqRight and gqRight > right then
                 right = gqRight;
@@ -241,10 +273,10 @@ function c:SetFramePositions(norepeat)
         return;
     end
 
-    -- bank: moved right of the GQ panel (and back when the panel closes), only when Blizzard placed it to the
-    -- right of the character window
+    -- bank: moved right of the docked GQ panel (and back when the panel closes or is dragged away), only when
+    -- Blizzard placed it to the right of the character window
     local bankFrame = _G["BankFrame"];
-    if bankFrame and bankFrame:IsVisible() and (GqUiFrame:IsVisible() or bankFrame.gqMoved) then
+    if bankFrame and bankFrame:IsVisible() and (IsPanelDocked() or bankFrame.gqMoved) then
         local bankLeft, bankTop = GetFrameEdge(bankFrame, "GetLeft"), GetFrameEdge(bankFrame, "GetTop");
         local characterLeft = GetFrameEdge(characterFrame, "GetLeft", bankFrame);
         local xOffset = GetCharacterWindowRight(bankFrame);
@@ -252,7 +284,7 @@ function c:SetFramePositions(norepeat)
         if bankLeft and bankTop and characterLeft and xOffset and parentTop and bankLeft > characterLeft then
             bankFrame:ClearAllPoints();
             bankFrame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", xOffset + FRAME_SPACING, bankTop - parentTop);
-            bankFrame.gqMoved = GqUiFrame:IsVisible();
+            bankFrame.gqMoved = IsPanelDocked();
         end
     end
 

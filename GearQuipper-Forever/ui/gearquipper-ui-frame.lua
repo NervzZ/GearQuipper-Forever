@@ -9,6 +9,13 @@ local PANELTAB_SETS, PANELTAB_EVENTS = "SETS", "EVENTS";
 local TAB_IDS = {[PANELTAB_SETS] = 1, [PANELTAB_EVENTS] = 2};
 local TAB_KEYS = {PANELTAB_SETS, PANELTAB_EVENTS};
 
+-- where the player dragged the panel (GQ_OPTIONS, account-wide): {x, y} of its top left corner from the character
+-- window's top right corner, so it follows the window; nil = docked beside the window
+c.OPT_PANEL_OFFSET = "OPT_PANEL_OFFSET";
+-- a panel dropped this close to its docked spot docks again
+local DOCK_SNAP_DISTANCE = 20;
+local TITLE_BAR_HEIGHT = 22;
+
 -- panel geometry; the panel is as tall as the character window
 local DEFAULT_PANEL_HEIGHT = CHARACTER_FRAME_HEIGHT or 484;
 local INSET_TOP, INSET_BOTTOM = 56, 58;
@@ -572,6 +579,80 @@ end
 
 ----- ui frame general stuff -----
 
+-- Docked spot: beside the character window, right of its side tabs (the Forever window has no transparent art
+-- margin), as the offset of the panel's top left corner from the paper doll's top right corner.
+local function GetDockOffset()
+    local characterFrame = _G["CharacterFrame"];
+    local overhang = c:GetCharacterTabsOverhang();
+    if characterFrame and overhang > 0 then
+        overhang = overhang * characterFrame:GetEffectiveScale() / GqUiFrame:GetEffectiveScale();
+    end
+    local xOffset, yOffset = overhang + 2, 0;
+
+    local ecsFrame = _G[c:GetCharacterStatsFrameNames()[1]];
+    if ecsFrame and ecsFrame:IsVisible() then
+        xOffset = xOffset + ecsFrame:GetWidth();
+    end
+    return xOffset, yOffset;
+end
+
+local function GetPlacedOffset()
+    local placed = GQ_OPTIONS[c.OPT_PANEL_OFFSET];
+    if type(placed) == "table" and type(placed.x) == "number" and type(placed.y) == "number" then
+        return placed.x, placed.y;
+    end
+end
+
+-- true while the player keeps the panel somewhere else than beside the character window
+function c:IsPanelPlaced()
+    return GetPlacedOffset() ~= nil;
+end
+
+function c:SetGqUiFramePosition()
+    local xOffset, yOffset = GetPlacedOffset();
+    if not xOffset then
+        xOffset, yOffset = GetDockOffset();
+    end
+    GqUiFrame:ClearAllPoints();
+    GqUiFrame:SetPoint("TOPLEFT", c.paperDollFrame, "TOPRIGHT", xOffset, yOffset);
+end
+
+local panelMoving = false;
+
+local function StartMovingPanel()
+    if not panelMoving then
+        panelMoving = true;
+        GqUiFrame:StartMoving();
+    end
+end
+
+-- Where the panel was dropped is kept relative to the character window (the client re-anchors a moved frame to
+-- the screen); dropped near its docked spot, it docks again.
+local function StopMovingPanel()
+    if not panelMoving then
+        return;
+    end
+    panelMoving = false;
+    GqUiFrame:StopMovingOrSizing();
+
+    local scale = GqUiFrame:GetEffectiveScale();
+    local dollScale = c.paperDollFrame:GetEffectiveScale() / scale;
+    local left, top = c:SafeCall(GqUiFrame.GetLeft, GqUiFrame), c:SafeCall(GqUiFrame.GetTop, GqUiFrame);
+    local dollRight = c:SafeCall(c.paperDollFrame.GetRight, c.paperDollFrame);
+    local dollTop = c:SafeCall(c.paperDollFrame.GetTop, c.paperDollFrame);
+    if left and top and dollRight and dollTop then
+        local x, y = left - dollRight * dollScale, top - dollTop * dollScale;
+        local dockX, dockY = GetDockOffset();
+        if math.abs(x - dockX) <= DOCK_SNAP_DISTANCE and math.abs(y - dockY) <= DOCK_SNAP_DISTANCE then
+            GQ_OPTIONS[c.OPT_PANEL_OFFSET] = nil;
+        else
+            GQ_OPTIONS[c.OPT_PANEL_OFFSET] = {x = math.floor(x + 0.5), y = math.floor(y + 0.5)};
+        end
+    end
+    c:SetGqUiFramePosition();
+    c:SetFramePositions();
+end
+
 local function BuildShell(f)
     f:SetTitle("GearQuipper");
     f.onCloseCallback = function()
@@ -605,6 +686,19 @@ local function BuildShell(f)
         self.Icon:SetAlpha(0.6);
         GameTooltip:Hide();
     end);
+
+    -- the title bar moves the panel; the client must not store the position itself (GQ keeps it per window)
+    f:SetMovable(true);
+    f:SetClampedToScreen(true);
+    f:SetDontSavePosition(true);
+    local titleBar = CreateFrame("Frame", "GqUiFrame_TitleBar", f);
+    titleBar:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0);
+    titleBar:SetPoint("RIGHT", options, "LEFT", -2, 0);
+    titleBar:SetHeight(TITLE_BAR_HEIGHT);
+    titleBar:EnableMouse(true);
+    titleBar:RegisterForDrag("LeftButton");
+    titleBar:SetScript("OnDragStart", StartMovingPanel);
+    titleBar:SetScript("OnDragStop", StopMovingPanel);
 
     local tabs = {};
     for index, key in ipairs(TAB_KEYS) do
@@ -760,45 +854,6 @@ end
 
 ----- ui frame interaction -----
 
--- Width of the character window's side tabs (Character / Reputation / Skills ...), which stick out of its right edge.
-local function GetCharacterFrameTabsWidth()
-    local characterFrame = _G["CharacterFrame"];
-    local tabs = characterFrame and characterFrame.ModeTabs;
-    if not (tabs and tabs:IsShown()) then
-        return 0;
-    end
-
-    local frameRight = c:SafeCall(characterFrame.GetRight, characterFrame);
-    local tabsRight;
-    if frameRight then
-        for _, tab in ipairs(tabs.Tabs or {}) do
-            local right = tab:IsShown() and c:SafeCall(tab.GetRight, tab);
-            if right then
-                right = right * tab:GetEffectiveScale() / characterFrame:GetEffectiveScale();
-                if not tabsRight or right > tabsRight then
-                    tabsRight = right;
-                end
-            end
-        end
-    end
-    if tabsRight and tabsRight > frameRight then
-        return tabsRight - frameRight;
-    end
-    return tabs:GetWidth();
-end
-
-function c:SetGqUiFramePosition()
-    -- beside the character window, right of its side tabs (the Forever window has no transparent art margin)
-    local xOffset, yOffset = GetCharacterFrameTabsWidth() + 2, 0;
-
-    local ecsFrame = _G[c:GetCharacterStatsFrameNames()[1]];
-    if ecsFrame and ecsFrame:IsVisible() then
-        xOffset = xOffset + ecsFrame:GetWidth();
-    end
-
-    GqUiFrame:ClearAllPoints();
-    GqUiFrame:SetPoint("TOPLEFT", c.paperDollFrame, "TOPRIGHT", xOffset, yOffset);
-end
 
 function GqUiFrame_OnShow(gqFrame)
     c:SetGqUiFramePosition();
@@ -821,6 +876,8 @@ function GqUiFrame_OnShow(gqFrame)
 end
 
 function GqUiFrame_OnHide(self)
+    -- the window closed mid-drag: keep where it was dropped
+    StopMovingPanel();
     c:HideSlotStateBoxes();
     c:SetFramePositions();
     if built then
