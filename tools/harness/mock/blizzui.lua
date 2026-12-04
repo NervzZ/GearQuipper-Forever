@@ -647,6 +647,18 @@ function H.acceptPopup(text)
     end
     StaticPopup_Hide(which);
 end
+-- The player clicks button3 (OnAlt) of the visible popup.
+function H.altPopup()
+    local which = popupFrame.which;
+    local info = which and StaticPopupDialogs[which];
+    if not info or not info.button3 then
+        error("harness: no popup with a third button is shown", 2);
+    end
+    if info.OnAlt then
+        H.trap("StaticPopup " .. which .. " OnAlt", info.OnAlt, popupFrame, popupFrame.data);
+    end
+    StaticPopup_Hide(which);
+end
 function H.cancelPopup()
     local which = popupFrame.which;
     local info = which and StaticPopupDialogs[which];

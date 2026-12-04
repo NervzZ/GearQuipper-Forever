@@ -141,11 +141,15 @@ function c:AffectsOnlyWeapons(setName, currentSetName)
             return false;
         end
     end
+    -- action bars cannot change in combat
+    if c:SetHasActionBars(setName) and not c:ActionBarsMatch(setName, true) then
+        return false;
+    end
     return true;
 end
 
 function c:IsWeaponsOnlySet(setName)
-    if not c:LoadPartialOption(setName) then
+    if not c:LoadPartialOption(setName) or c:LoadActionBarsOption(setName) then
         return false;
     end
     for _, slotId in ipairs(c:GetSlotSwitchOrder()) do

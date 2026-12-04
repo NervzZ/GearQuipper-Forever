@@ -482,7 +482,10 @@ local function FireTalentsChanged(changeId, newGroup, triesLeft)
         end);
         return;
     end
-    c:HandleEvent(c.EVENT_TALENTS_CHANGED, c:GetActiveSpecGroup() or newGroup);
+    if not c:HandleEvent(c.EVENT_TALENTS_CHANGED, c:GetActiveSpecGroup() or newGroup) then
+        -- no set switch: the worn set's action bars replace the spec's
+        c:ReapplyActionBars();
+    end
 end
 
 local function TalentGroupChanged(newGroup, oldGroup)
@@ -497,6 +500,7 @@ local function TalentGroupChanged(newGroup, oldGroup)
     if not newGroup or not previousGroup or newGroup == previousGroup then
         return;
     end
+    c:NoteSpecGroupChange();
 
     -- only the last of several quick spec changes counts
     talentChangeId = talentChangeId + 1;
@@ -1696,12 +1700,26 @@ RunSwitchPass = function(session)
         notifyInventoryError = true;
     end
 
-    if session.setName ~= c.KEYWORD_PREVIOUSEQUIPMENT then
-        c:SaveCurrentSetName(session.setName);
-    else
-        c:SaveCurrentSetName(c:LoadPreviousSetName());
+    local currentSetName = session.setName;
+    if currentSetName == c.KEYWORD_PREVIOUSEQUIPMENT then
+        currentSetName = c:LoadPreviousSetName();
     end
 
+    -- the set's action bars once the gear is done (after a spec change: once the game's bar swap has settled)
+    if not session.barsDone and c:SetHasActionBars(currentSetName) then
+        session.barsDone = true;
+        c:WhenActionBarsSettled(function()
+            if not c:ApplyActionBars(currentSetName) then
+                InterruptSwitch(session, PASS_COMBAT, watch);
+                return;
+            end
+            c:SaveCurrentSetName(currentSetName);
+            c:FinishSwitch(session.args, watch);
+        end);
+        return;
+    end
+
+    c:SaveCurrentSetName(currentSetName);
     c:FinishSwitch(session.args, watch);
 end
 
@@ -1730,6 +1748,7 @@ function c:SwitchToSet(switchArgs)
     end
 
     switchArgs[c.SWITCHARG_SETNAME] = setName;
+    c:FlushActionBarChanges();
     c:SetSwitching(setName);
     actionBlocked = false;
     -- items move around now; an old snapshot would read as an enchant

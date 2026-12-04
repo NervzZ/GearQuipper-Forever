@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0
+
+- Action bars per set are back from the original GearQuipper, off by default: tick **Action bars** in a set's right-click menu and the set saves your action bars and puts them back when you equip it (after the gear). Only slots that differ are changed; something the game cannot place (a spell you no longer know, a deleted macro) is named in chat and its slot left as it is
+- Changes you make to your action bars are saved into the set you wear ("Save action bars when:" in the options, default Always). Many slots changing at once (a spec swap, the game reloading your bars, Forever's dual-spec bar wipe) is never saved, so switching sets puts wiped bars back
+- After a spec change the worn set's action bars come back (they follow the set, not the spec); with "on talents change" bindings each spec's set brings its own bars
+- Covers the main bar, its second page, the stance and form bars and all seven extra bars. Spells saved at your highest rank stay at your highest rank after training; macros are kept by name; mounts, pets, flyouts and equipment sets work too
+- A set whose action bars differ waits for the end of combat, as action bars cannot change in combat
+
 ## 1.1.0
 
 - The GearQuipper panel docks right beside the character window again with EllesmereUI 10.0.3, whose character tabs now run as a row under the window ("Use Side Tabs" off); it had opened a whole window width too far to the right. An open bank no longer gets pushed that far either

@@ -198,6 +198,179 @@ function c:GetSpellTexture(spellId)
     return GetSpellTexture and GetSpellTexture(spellId) or nil;
 end
 
+-- Base spell of a talent/form override (the action bar may report the override).
+function c:GetBaseSpell(spellId)
+    return (C_Spell and c:SafeCall(C_Spell.GetBaseSpell, spellId)) or spellId;
+end
+
+-- Forever keeps spell ranks: true when spellId is the highest rank the player knows, nil when unknown.
+function c:IsHighestSpellRank(spellId)
+    if C_ActionBar and C_ActionBar.IsHighestSpellRank then
+        return c:ReadState(C_ActionBar.IsHighestSpellRank, spellId);
+    end
+end
+
+---------------------------------------------------------------------------
+-- action bars (out of combat only: placing actions is blocked in combat)
+---------------------------------------------------------------------------
+-- The slots a set manages: both pages of the main bar, the four classic multibars and the stance/form pages (1-120)
+-- and MultiBar5-7 (145-180). 121-144 (possess page, totem bar) and the vehicle/override pages belong to the game.
+local ACTION_SLOTS, IS_ACTION_SLOT = {}, {};
+for _, range in ipairs({{1, 120}, {145, 180}}) do
+    for slot = range[1], range[2] do
+        ACTION_SLOTS[#ACTION_SLOTS + 1] = slot;
+        IS_ACTION_SLOT[slot] = true;
+    end
+end
+
+function c:GetActionSlots()
+    return ACTION_SLOTS;
+end
+
+function c:IsActionSlot(slot)
+    return IS_ACTION_SLOT[slot] == true;
+end
+
+-- Returns true, actionType, id, subType (actionType nil: empty slot), or false when the slot cannot be read.
+-- On this client a macro reports the spell or item it shows, not the macro (see c:GetActionText).
+function c:GetActionInfo(slot)
+    local ok, actionType, id, subType = pcall(GetActionInfo, slot);
+    if not ok or issecretvalue(actionType) or issecretvalue(id) or issecretvalue(subType) then
+        return false;
+    end
+    return true, actionType, id, subType;
+end
+
+-- The macro name of a macro slot.
+function c:GetActionText(slot)
+    local text = C_ActionBar and c:SafeCall(C_ActionBar.GetActionText, slot);
+    if type(text) == "string" and text ~= "" then
+        return text;
+    end
+end
+
+-- Empties the slot (its action goes to the cursor; ClearCursor drops it).
+function c:PickupAction(slot)
+    PickupAction(slot);
+end
+
+-- Puts the cursor's action into the slot (the slot's old action goes to the cursor).
+function c:PlaceAction(slot)
+    PlaceAction(slot);
+end
+
+-- "spell", "item", "macro", ... for whatever the cursor holds, nil when it is empty.
+function c:GetCursorType()
+    local ok, kind = pcall(GetCursorInfo);
+    if ok and not issecretvalue(kind) then
+        return kind;
+    end
+end
+
+function c:PickupSpell(spellId)
+    pcall(C_Spell.PickupSpell, spellId);
+end
+
+function c:PickupItem(itemId)
+    pcall(C_Item.PickupItem, itemId);
+end
+
+function c:GetItemNameById(itemId)
+    return C_Item.GetItemNameByID and c:SafeCall(C_Item.GetItemNameByID, itemId);
+end
+
+-- Account macros 1..MAX_ACCOUNT_MACROS, then the character's.
+function c:GetMacroIndexRange()
+    return (MAX_ACCOUNT_MACROS or 120) + (MAX_CHARACTER_MACROS or 30);
+end
+
+-- name, body of a macro, or nil for an unused index
+function c:GetMacroInfo(index)
+    local ok, name, _, body = pcall(GetMacroInfo, index);
+    if ok and type(name) == "string" and not issecretvalue(name) then
+        return name, (not issecretvalue(body) and body) or nil;
+    end
+end
+
+function c:PickupMacro(index)
+    pcall(PickupMacro, index);
+end
+
+-- The action bar's id for the "summon random favourite mount" button.
+local RANDOM_FAVORITE_MOUNT = 268435455;
+
+-- The mount journal picks up by its displayed (filtered) list; a mount the filters hide falls back to its spell.
+function c:PickupMount(mountId)
+    local journal = C_MountJournal;
+    if not journal then
+        return;
+    end
+    if mountId == RANDOM_FAVORITE_MOUNT then
+        pcall(journal.Pickup, 0);
+        return;
+    end
+    for index = 1, c:SafeCall(journal.GetNumDisplayedMounts) or 0 do
+        if c:SafeCall(journal.GetDisplayedMountID, index) == mountId then
+            pcall(journal.Pickup, index);
+            return;
+        end
+    end
+    local ok, _, spellId = pcall(journal.GetMountInfoByID, mountId);
+    if ok and type(spellId) == "number" and not issecretvalue(spellId) then
+        c:PickupSpell(spellId);
+    end
+end
+
+function c:GetMountName(mountId)
+    return C_MountJournal and c:SafeCall(C_MountJournal.GetMountInfoByID, mountId);
+end
+
+function c:PickupPet(petGUID)
+    if C_PetJournal and C_PetJournal.PickupPet then
+        pcall(C_PetJournal.PickupPet, petGUID);
+    end
+end
+
+function c:PickupEquipmentSet(name)
+    if C_EquipmentSet then
+        local setId = c:SafeCall(C_EquipmentSet.GetEquipmentSetID, name);
+        if setId then
+            pcall(C_EquipmentSet.PickupEquipmentSet, setId);
+        end
+    end
+end
+
+-- The player's spell book: highest[name] = spell id of the highest known rank, flyouts[flyoutId] = book index.
+function c:ReadSpellBook()
+    local book = {highest = {}, flyouts = {}};
+    local spellBook, itemTypes = C_SpellBook, Enum and Enum.SpellBookItemType;
+    local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player;
+    if not spellBook or not itemTypes or not bank then
+        return book;
+    end
+    for line = 1, c:SafeCall(spellBook.GetNumSpellBookSkillLines) or 0 do
+        local lineInfo = c:SafeCall(spellBook.GetSpellBookSkillLineInfo, line);
+        if type(lineInfo) == "table" then
+            local first = (lineInfo.itemIndexOffset or 0) + 1;
+            for index = first, first + (lineInfo.numSpellBookItems or 0) - 1 do
+                local info = c:SafeCall(spellBook.GetSpellBookItemInfo, index, bank);
+                if type(info) == "table" then
+                    if info.itemType == itemTypes.Flyout then
+                        book.flyouts[info.actionID] = index;
+                    elseif info.itemType == itemTypes.Spell and info.name and c:IsHighestSpellRank(info.actionID) then
+                        book.highest[info.name] = info.actionID;
+                    end
+                end
+            end
+        end
+    end
+    return book;
+end
+
+function c:PickupSpellBookItem(index)
+    pcall(C_SpellBook.PickupSpellBookItem, index, Enum.SpellBookSpellBank.Player);
+end
+
 ---------------------------------------------------------------------------
 -- shapeshift forms / stances / paladin auras (stance bar; no aura or combat-log reading)
 ---------------------------------------------------------------------------
