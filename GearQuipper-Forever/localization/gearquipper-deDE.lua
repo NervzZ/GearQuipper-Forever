@@ -38,7 +38,7 @@ L["Affects helmet visibility:"]                                                 
 L["Always"]                                                                                             = "Immer";
 L["Character menu open"]                                                                                = "Charakter-Menü offen";
 L["Combat ended. Switch to set \"%s\" complete."]                                                       = "Kampf beendet. Wechsel zu Set \"%s\" abgeschlossen.";
-L["Confirm changes in chat (gear)"]                                                                     = "Änderungen im Chat bestätigen (Ausrüstung)";
+L["Confirm changes in chat (gear and action bars)"]                                                     = "Änderungen im Chat bestätigen (Ausrüstung und Aktionsleisten)";
 L["Current set"]                                                                                        = "Aktuelles Set";
 L["Data broker initialized."]                                                                           = "Data broker initialisiert.";
 L["Debug mode disabled."]                                                                               = "Debug-Modus verlassen.";
@@ -199,3 +199,19 @@ L["Refund anyway"]                                                              
 L["Keep"]                                                                                               = "Behalten";
 L["Something keeps selling %s (saved in %s); GearQuipper stopped buying it back at this merchant."]     = "Etwas verkauft %s (gespeichert in %s) immer wieder; GearQuipper kauft es bei diesem Händler nicht mehr zurück.";
 L["%s (saved in %s) is still in the merchant's buyback list; GearQuipper buys it back at the next merchant."] = "%s (gespeichert in %s) ist noch in der Rückkaufliste des Händlers; GearQuipper kauft es beim nächsten Händler zurück.";
+
+-- action bars per set
+L["Save action bars when:"]                                                                             = "Aktionsleisten speichern wenn:";
+L["Action bars"]                                                                                        = "Aktionsleisten";
+L["action bars"]                                                                                        = "Aktionsleisten";
+L["Saves your action bars with this set and puts them back when you equip it, also after a spec change."] = "Speichert deine Aktionsleisten mit diesem Set und stellt sie wieder her, wenn du es anlegst, auch nach einem Wechsel der Spezialisierung.";
+L["<%s> Saved action bars."]                                                                            = "<%s> Aktionsleisten gespeichert.";
+L["<%s> Saved action slot %s: %s"]                                                                      = "<%s> Aktionsplatz %s gespeichert: %s";
+L["Action bars of \"%s\": could not place %s."]                                                         = "Aktionsleisten von \"%s\": %s konnte nicht platziert werden.";
+L["Action bars of \"%s\" are loaded once combat is over."]                                              = "Die Aktionsleisten von \"%s\" werden nach dem Kampf geladen.";
+L["Macro \"%s\""]                                                                                       = "Makro \"%s\"";
+L["mount"]                                                                                              = "Reittier";
+L["pet"]                                                                                                = "Haustier";
+L["flyout"]                                                                                             = "Ausklappmenü";
+L["Load"]                                                                                               = "Laden";
+L["Your action bars differ from the ones saved in \"%s\".\n\nSave: keep your current action bars in the set.\nLoad: put the set's action bars back."] = "Deine Aktionsleisten weichen von denen in \"%s\" ab.\n\nSpeichern: deine aktuellen Aktionsleisten im Set behalten.\nLaden: die Aktionsleisten des Sets wiederherstellen.";

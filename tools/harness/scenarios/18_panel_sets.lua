@@ -114,7 +114,7 @@ return {
         for _, e in ipairs(entries) do
             texts[#texts + 1] = e.divider and "-" or e.text;
         end
-        H.assertEq(table.concat(texts, "|"), "DPS|Equip|Save worn gear into this set|Partial set|Colour|-|" ..
+        H.assertEq(table.concat(texts, "|"), "DPS|Equip|Save worn gear into this set|Partial set|Action bars|Colour|-|" ..
             "Put in bank|Take from bank|-|Delete...", "menu entries");
         H.assertTrue(panel.menuEntry(entries, "DPS").title, "set name as title");
         H.assertTrue(panel.menuEntry(entries, "Partial set").checkbox, "partial is a checkbox");

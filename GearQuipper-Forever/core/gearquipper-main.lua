@@ -8,7 +8,7 @@ local inCombat, notifyInventoryError, actionBlocked, combatEquipBlockedNotified;
 local lastMapId, lastDruidForm, lastPaladinAura, lastWarriorStance, lastSpecGroup;
 local druidShapeshiftPending, paladinAuraPending, warriorStancePending, unitAuraPending;
 local lastGearAndBagsCache, enchantSnapshotPinned, enchantCheckPending;
-local talentChangeId = 0;
+local talentChangeId, talentChangePending = 0, false;
 local charName;
 
 local timeoutHighlightButtons = 1;
@@ -120,6 +120,11 @@ end
 
 function c:IsSwitching()
     return switching;
+end
+
+-- a spec change whose binding has not been handled yet (the bars it brings are not decided)
+function c:IsTalentChangePending()
+    return talentChangePending;
 end
 
 -- Gear slots the running (or last) switch changed -> item string it put there. For a short while after the switch an
@@ -482,7 +487,11 @@ local function FireTalentsChanged(changeId, newGroup, triesLeft)
         end);
         return;
     end
-    c:HandleEvent(c.EVENT_TALENTS_CHANGED, c:GetActiveSpecGroup() or newGroup);
+    talentChangePending = false;
+    if not c:HandleEvent(c.EVENT_TALENTS_CHANGED, c:GetActiveSpecGroup() or newGroup) then
+        -- no set switch: the worn set's action bars replace the spec's
+        c:ReapplyActionBars();
+    end
 end
 
 local function TalentGroupChanged(newGroup, oldGroup)
@@ -497,6 +506,8 @@ local function TalentGroupChanged(newGroup, oldGroup)
     if not newGroup or not previousGroup or newGroup == previousGroup then
         return;
     end
+    c:NoteSpecGroupChange();
+    talentChangePending = true;
 
     -- only the last of several quick spec changes counts
     talentChangeId = talentChangeId + 1;
@@ -1279,6 +1290,10 @@ function c:IsSetQueued(setName)
     end
 end
 
+function c:IsSwitchQueued()
+    return #switchQueue > 0;
+end
+
 function c:IsSetLastQueued(setName)
     if setName then
         local lastQueuedSet = switchQueue[#switchQueue];
@@ -1696,12 +1711,26 @@ RunSwitchPass = function(session)
         notifyInventoryError = true;
     end
 
-    if session.setName ~= c.KEYWORD_PREVIOUSEQUIPMENT then
-        c:SaveCurrentSetName(session.setName);
-    else
-        c:SaveCurrentSetName(c:LoadPreviousSetName());
+    local currentSetName = session.setName;
+    if currentSetName == c.KEYWORD_PREVIOUSEQUIPMENT then
+        currentSetName = c:LoadPreviousSetName();
     end
 
+    -- the set's action bars once the gear is done (after a spec change: once the game's bar swap has settled)
+    if not session.barsDone and c:SetHasActionBars(currentSetName) then
+        session.barsDone = true;
+        c:WhenActionBarsSettled(function()
+            if not c:ApplyActionBars(currentSetName) then
+                InterruptSwitch(session, PASS_COMBAT, watch);
+                return;
+            end
+            c:SaveCurrentSetName(currentSetName);
+            c:FinishSwitch(session.args, watch);
+        end);
+        return;
+    end
+
+    c:SaveCurrentSetName(currentSetName);
     c:FinishSwitch(session.args, watch);
 end
 
@@ -1730,6 +1759,7 @@ function c:SwitchToSet(switchArgs)
     end
 
     switchArgs[c.SWITCHARG_SETNAME] = setName;
+    c:FlushActionBarChanges();
     c:SetSwitching(setName);
     actionBlocked = false;
     -- items move around now; an old snapshot would read as an enchant

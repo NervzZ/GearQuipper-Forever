@@ -536,6 +536,34 @@ function c:ShowRemoveSetDialog(setName)
     end
 end
 
+-- Ticking "Action bars" on the worn set whose saved bars differ from the bars: save them or load the set's.
+-- Cancel (or Escape) leaves the option off.
+function c:ShowActionBarsDialog(setName)
+    if not setName then
+        return;
+    end
+    StaticPopupDialogs["GQ_DIALOG_ACTIONBARS"] = StaticPopupDialogs["GQ_DIALOG_ACTIONBARS"] or {
+        text = c:GetText(
+            "Your action bars differ from the ones saved in \"%s\".\n\nSave: keep your current action bars in the set.\nLoad: put the set's action bars back.",
+            "%s"),
+        button1 = c:GetText("Save"),
+        button2 = CANCEL,
+        button3 = c:GetText("Load"),
+        OnAccept = function(self, data)
+            c:AnswerActionBarsDialog(data, false);
+        end,
+        OnAlt = function(self, data)
+            c:AnswerActionBarsDialog(data, true);
+        end,
+        timeout = 0,
+        whileDead = true,
+        hideOnEscape = true,
+        preferredIndex = 3
+    };
+
+    StaticPopup_Show("GQ_DIALOG_ACTIONBARS", setName, nil, setName);
+end
+
 function c:ShowResetDialog()
     StaticPopupDialogs["GQ_DIALOG_RESET"] = StaticPopupDialogs["GQ_DIALOG_RESET"] or {
         text = c:GetText("This will reset GearQuipper to defaults. All your sets will be lost.\n\nAre you sure?"),

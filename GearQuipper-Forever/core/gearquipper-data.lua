@@ -26,8 +26,11 @@ local FIELD_AFFECTS_CLOAK = "FIELD_AFFECTS_CLOAK";
 
 local FIELD_OPT_PARTIAL = "FIELD_OPT_PARTIAL";
 local FIELD_COLOR = "FIELD_COLOR"; -- "rrggbb"
+local FIELD_OPT_ACTIONBARS = "FIELD_OPT_ACTIONBARS"; -- true: the set saves and loads the action bars
+local FIELD_ACTIONBARS = "FIELD_ACTIONBARS"; -- action slot -> saved action (gearquipper-actionbars.lua) or VALUE_NONE
 
--- set fields written by GearQuipper v54 for features that do not exist on Forever (action bars, key bindings)
+-- set fields written by GearQuipper v54: key bindings, and its action slots (opted every set in; their WotLK
+-- spell ids would replay on Forever). Action bars per set use new fields.
 local OBSOLETE_SET_FIELDS = {"FIELD_ACTIONSLOTS", "FIELD_OPT_ACTIONSLOTS", "FIELD_KEYBINDINGS"};
 -- character fields of dropped features (the L-Alt set comparison)
 local OBSOLETE_CHAR_FIELDS = {"FIELD_COMPARISON_SETNAME"};
@@ -133,6 +136,9 @@ function c:SaveSet(setName, notifyInChat)
             end
 
             c:SaveCloakAndHelmet(setName, notifyInChat);
+            if c:LoadActionBarsOption(setName) then
+                c:SaveActionBars(setName, notifyInChat);
+            end
             c:SaveCurrentSetName(setName);
 
             c:RefreshSetList(setName);
@@ -563,6 +569,39 @@ function c:SavePartialOption(setName, value)
     c:DebugPrint("SavePartialOption", setName, value);
     if setName and GQ_DATA[c:GetRealmName()][c:GetCharName()][FIELD_SETS][setName] then
         GQ_DATA[c:GetRealmName()][c:GetCharName()][FIELD_SETS][setName][FIELD_OPT_PARTIAL] = value;
+    end
+end
+
+local function GetStoredSet(setName)
+    if setName and setName ~= c.KEYWORD_PREVIOUSEQUIPMENT then
+        return GQ_DATA[c:GetRealmName()][c:GetCharName()][FIELD_SETS][setName];
+    end
+end
+
+function c:LoadActionBarsOption(setName)
+    local set = GetStoredSet(setName);
+    return set ~= nil and set[FIELD_OPT_ACTIONBARS] == true;
+end
+
+function c:SaveActionBarsOption(setName, value)
+    c:DebugPrint("SaveActionBarsOption", setName, value);
+    local set = GetStoredSet(setName);
+    if set then
+        set[FIELD_OPT_ACTIONBARS] = value and true or nil;
+    end
+end
+
+-- slot -> saved action, or nil when the set never saved its action bars (kept when the option is turned off)
+function c:LoadActionBars(setName)
+    local set = GetStoredSet(setName);
+    return set and set[FIELD_ACTIONBARS];
+end
+
+function c:SaveActionBar(setName, slot, action)
+    local set = GetStoredSet(setName);
+    if set then
+        set[FIELD_ACTIONBARS] = set[FIELD_ACTIONBARS] or {};
+        set[FIELD_ACTIONBARS][slot] = action;
     end
 end
 

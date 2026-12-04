@@ -152,6 +152,11 @@ BANNED = [
     (r"\bIs(Classic|TbcClassic|WotlkClassic|NewApi)\s*\(", "Forever is the only target; remove flavor branches"),
     (r"(?<![\w.:])loadstring\s*\(", "user scripts are dropped"),
     (r"(?<![\w.:])EasyMenu\s*\(", "EasyMenu does not exist on Forever"),
+    (r"(?<![\w.:])(GetActionInfo|PickupAction|PlaceAction|PickupMacro|GetMacroInfo)\s*\(",
+     "use the compat layer (c:GetActionInfo, c:PickupAction, ...): secret-safe reads, one place for the action API"),
+    (r"(?<![\w.:])(PickupSpell|PickupItem|PickupSpellBookItem)\s*\(", "use c:PickupSpell / c:PickupItem (C_Spell / C_Item)"),
+    (r"(?<![\w.:])(HasAction|GetActionText|GetActionTexture|GetActionBarPage|GetBonusBarOffset)\s*\(",
+     "deprecated globals on Forever; use C_ActionBar through the compat layer"),
 ]
 for f, src in code.items():
     if f.endswith("gearquipper-compatibility.lua"):

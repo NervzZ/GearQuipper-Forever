@@ -8,6 +8,8 @@ Usage (from the repo root; any Python with `lupa` works, e.g. the porting venv):
     python tools/harness/run.py --echo-chat     print chat lines as they happen
     python tools/harness/run.py --addon reference/GearQuipper-TBC-54/GearQuipper-TBC
                                                 run against another copy (the original fails: harness check)
+    python tools/harness/run.py --max-memory 4096   memory caps in MB (default 2048; 0 = off, never do that for
+                                                    probes: a runaway scenario once took 176 GB and crashed the PC)
 
 Each scenario gets a fresh Lua 5.1 state: tools/harness/wowmock.lua (the simulated client), the default test
 character (unless the scenario opts out), the addon files in TOC order (.lua with varargs addonName/addonTable,
@@ -32,6 +34,7 @@ Every script handler, timer callback and hook runs in an error trap (like BugGra
 failed assertion or scenario error makes the scenario FAIL. Exit code 1 when any scenario fails.
 """
 import argparse
+import gc
 import os
 import re
 import sys
@@ -46,6 +49,53 @@ ROOT = os.path.dirname(os.path.dirname(HARNESS))
 ADDON_DIR = os.path.join(ROOT, "GearQuipper-Forever")  # --addon overrides (e.g. the original for a baseline)
 ADDON_NAME = os.path.basename(ADDON_DIR)
 SCENARIOS = os.path.join(HARNESS, "scenarios")
+# Memory caps: each Lua state (lupa max_memory: a runaway fails with LuaMemoryError) and, on Windows, the whole process
+# (a job object). A runaway scenario (an endless switch/timer loop) must fail, never exhaust the machine's memory.
+MAX_MEMORY_MB = 2048
+LUA_MEMORY_SHARE = 2  # each Lua state may use half of the process cap
+
+
+def limit_process_memory(limit_mb):
+    """Windows: caps this process's committed memory with a job object (allocations past it fail). Elsewhere a no-op;
+    the Lua cap still applies."""
+    if os.name != "nt" or limit_mb <= 0:
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    class IO_COUNTERS(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_ulonglong) for n in ("ReadOperationCount", "WriteOperationCount",
+                                                      "OtherOperationCount", "ReadTransferCount",
+                                                      "WriteTransferCount", "OtherTransferCount")]
+
+    class BASIC_LIMIT(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD)]
+
+    class EXTENDED_LIMIT(ctypes.Structure):
+        _fields_ = [("BasicLimitInformation", BASIC_LIMIT), ("IoInfo", IO_COUNTERS),
+                    ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                    ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 0x100, 9
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    job = kernel32.CreateJobObjectW(None, None)
+    info = EXTENDED_LIMIT()
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY
+    info.ProcessMemoryLimit = limit_mb * 1024 * 1024
+    capped = (job and kernel32.SetInformationJobObject(job, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                                                        ctypes.byref(info), ctypes.sizeof(info))
+              and kernel32.AssignProcessToJobObject(job, kernel32.GetCurrentProcess()))
+    if not capped:
+        print("warning: could not cap the process memory (error %d); only the Lua cap applies"
+              % ctypes.get_last_error())
 
 
 def read(path):
@@ -162,7 +212,8 @@ class Session:
         self.variant = variant  # 1-based index into spec.variants, or None
         self.variant_count = 0
         self.label = ""
-        self.lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+        self.lua = lua51.LuaRuntime(unpack_returned_tuples=True,
+                                    max_memory=(MAX_MEMORY_MB // LUA_MEMORY_SHARE) * 1024 * 1024 or None)
         self.H = None
         self.has_relog = False
         self.saved_out = None
@@ -397,13 +448,18 @@ def report(scn, ok, msg, trace, elapsed, verbose):
 
 
 def main():
+    global MAX_MEMORY_MB
     ap = argparse.ArgumentParser(description="GearQuipper Forever offline harness")
     ap.add_argument("filters", nargs="*", help="run only scenarios whose file name contains one of these")
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("--latency", type=float, default=0.0, help="seconds before the server applies item moves")
     ap.add_argument("--echo-chat", action="store_true")
     ap.add_argument("--addon", help="addon folder to test instead of GearQuipper-Forever (folder name = addon name)")
+    ap.add_argument("--max-memory", type=int, default=MAX_MEMORY_MB,
+                    help="memory cap in MB for the process (Windows) and half of it per Lua state; 0 = off")
     args = ap.parse_args()
+    MAX_MEMORY_MB = max(0, args.max_memory)
+    limit_process_memory(MAX_MEMORY_MB)
     if args.addon:
         global ADDON_DIR, ADDON_NAME
         ADDON_DIR = os.path.abspath(args.addon)
@@ -440,6 +496,9 @@ def main():
             for w in H.warnings.values():
                 if w not in notes["warnings"]:
                     notes["warnings"].append(w)
+        # free the scenario's Lua states (lupa runtimes sit in reference cycles): memory stays flat however many run
+        scn.sessions, H, session, rawget, g = [], None, None, None, None
+        gc.collect()
 
     print()
     if notes["undefined"]:

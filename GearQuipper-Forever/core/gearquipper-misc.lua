@@ -141,11 +141,16 @@ function c:AffectsOnlyWeapons(setName, currentSetName)
             return false;
         end
     end
+    -- action bars cannot change in combat ($PREVIOUSEQUIPMENT brings the previous set's bars)
+    local barsSetName = setName == c.KEYWORD_PREVIOUSEQUIPMENT and c:LoadPreviousSetName() or setName;
+    if c:SetHasActionBars(barsSetName) and not c:ActionBarsMatch(barsSetName, true) then
+        return false;
+    end
     return true;
 end
 
 function c:IsWeaponsOnlySet(setName)
-    if not c:LoadPartialOption(setName) then
+    if not c:LoadPartialOption(setName) or c:LoadActionBarsOption(setName) then
         return false;
     end
     for _, slotId in ipairs(c:GetSlotSwitchOrder()) do

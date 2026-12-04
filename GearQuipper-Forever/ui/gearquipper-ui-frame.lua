@@ -311,6 +311,16 @@ local function OpenSetMenu(row, setName)
                 GameTooltip_AddNormalLine(tooltip, c:GetText("Equip the set to choose its slots."));
             end);
         end
+        local actionBars = root:CreateCheckbox(c:GetText("Action bars"), function()
+            return c:LoadActionBarsOption(setName);
+        end, WhenUnlocked(function()
+            c:SetActionBarsEnabled(setName, not c:LoadActionBarsOption(setName));
+        end));
+        actionBars:SetTooltip(function(tooltip)
+            GameTooltip_SetTitle(tooltip, c:GetText("Action bars"));
+            GameTooltip_AddNormalLine(tooltip, c:GetText(
+                "Saves your action bars with this set and puts them back when you equip it, also after a spec change."));
+        end);
         AddColorMenu(root, setName);
 
         root:CreateDivider();
@@ -409,6 +419,8 @@ local function BuildSetRow(row)
     row.Partial = row.Content:CreateFontString(nil, "ARTWORK", "GameFontDisableSmallLeft");
     row.Partial:SetPoint("TOPLEFT", row.Name, "BOTTOMLEFT", 0, -2);
     row.Partial:SetText(c:GetText("partial"));
+    row.ActionBars = row.Content:CreateFontString(nil, "ARTWORK", "GameFontDisableSmallLeft");
+    row.ActionBars:SetText(c:GetText("action bars"));
     row.Missing = row.Content:CreateFontString(nil, "ARTWORK", "GameFontRedSmall");
     row.Missing:SetTextColor(RED_FONT_COLOR:GetRGB());
     row.Missing:SetText(c:GetText("missing"));
@@ -483,6 +495,7 @@ local function InitSetRow(row, data)
     c:Skin("panel", row);
     c:Skin("font", row.Name);
     c:Skin("font", row.Partial);
+    c:Skin("font", row.ActionBars);
     c:Skin("font", row.Missing);
     c:Skin("font", row.SpecText);
     c:Skin("button", row.ToBank);
@@ -513,17 +526,23 @@ local function InitSetRow(row, data)
     row.ToBank:SetShown(atBank);
     row.ToBags:SetShown(atBank);
 
-    local isPartial = c:LoadPartialOption(setName) == true;
-    local isMissing = not c:IsSetAvailable(setName);
-    local nameOffset = (isPartial or isMissing) and 6 or 0;
-    row.Partial:SetShown(isPartial);
-    row.Missing:SetShown(isMissing);
-    row.Missing:ClearAllPoints();
-    if isPartial then
-        row.Missing:SetPoint("LEFT", row.Partial, "RIGHT", 6, 0);
-    else
-        row.Missing:SetPoint("TOPLEFT", row.Name, "BOTTOMLEFT", 0, -2);
+    -- tags under the name: partial, action bars, missing
+    local tags = {};
+    for _, tag in ipairs({{row.Partial, c:LoadPartialOption(setName) == true},
+                          {row.ActionBars, c:LoadActionBarsOption(setName)},
+                          {row.Missing, not c:IsSetAvailable(setName)}}) do
+        tag[1]:SetShown(tag[2]);
+        tag[1]:ClearAllPoints();
+        if tag[2] then
+            if #tags == 0 then
+                tag[1]:SetPoint("TOPLEFT", row.Name, "BOTTOMLEFT", 0, -2);
+            else
+                tag[1]:SetPoint("LEFT", tags[#tags], "RIGHT", 6, 0);
+            end
+            table.insert(tags, tag[1]);
+        end
     end
+    local nameOffset = #tags > 0 and 6 or 0;
     row.Name:SetText(setName);
     row.Name:ClearAllPoints();
     row.Name:SetPoint("LEFT", row.Icon, "RIGHT", 10, nameOffset);

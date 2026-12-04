@@ -12,8 +12,8 @@ local optionsPanel;
 local syncing = false;
 
 local lblFeatures;
-local lblSaveChanges, chSaveAlways, chSaveCharMenu, chSaveGqMenu, chSaveNever;
-local saveChangesButtons = {};
+local lblSaveChanges, lblSaveActionBars;
+local saveChangesButtons = {}; -- option key -> its radio checkboxes
 local chIgnoreManuallySwitchedItems;
 local chProtectSell, chProtectDelete;
 
@@ -26,8 +26,8 @@ local lblSwitchDelay, sldSwitchDelay, lblSwitchDelayHint;
 
 local btnReset;
 
--- options of GearQuipper v54 features that do not exist on Forever (action bars, spell upranking, user scripts) and
--- dead options
+-- options of GearQuipper v54 features that do not exist on Forever (spell upranking, user scripts), v54's action slot
+-- options (action bars per set use new keys and are off for every set) and dead options
 local OBSOLETE_OPTIONS = {"OPT_SAVECHANGES_ACTIONSLOTS", "OPT_AUTOUPRANKSPELLS", "OPT_AUTOUPRANKSPELLS_ALLRANKS",
                           "OPT_SCRIPTEDITORENABLED", "OPT_ACTIONBARS", "OPT_MOUNTING_CRUSADER_AURA", "OPT_SLOTSTATES",
                           "OPT_ACTIONBARS_SHOW_CONFIRMATION_ON_FIRST_TALENT_CHANGE", "OPT_SET_ITEM_COMPARISON",
@@ -36,8 +36,10 @@ local OBSOLETE_OPTIONS = {"OPT_SAVECHANGES_ACTIONSLOTS", "OPT_AUTOUPRANKSPELLS",
 local function RefreshOptionsPanel()
     syncing = true;
 
-    for _, button in ipairs(saveChangesButtons) do
-        button:SetChecked(GQ_OPTIONS[c.OPT_SAVECHANGES] == button.optionValue);
+    for optionKey, buttons in pairs(saveChangesButtons) do
+        for _, button in ipairs(buttons) do
+            button:SetChecked(GQ_OPTIONS[optionKey] == button.optionValue);
+        end
     end
 
     chIgnoreManuallySwitchedItems:SetChecked(GQ_OPTIONS[c.OPT_IGNOREMANUALITEMS]);
@@ -70,25 +72,48 @@ local function CreateOptionToggle(optionKey, text, xOffset, onChanged)
     return element;
 end
 
--- "Save gear when:" radio group made of checkboxes: clicking a checked box keeps it checked
-local function CreateSaveChangesButton(text, optionValue)
-    local element = c:CreateOptionCheckButton(text, optionsPanel.margin);
+-- "Save gear when:" / "Save action bars when:" radio group made of checkboxes: clicking a checked box keeps it checked
+local function CreateSaveChangesButton(optionKey, text, optionValue, xOffset)
+    local element = c:CreateOptionCheckButton(text, xOffset, "GqUiOptionElement_" .. optionKey .. "_" .. optionValue);
     element.optionValue = optionValue;
+    saveChangesButtons[optionKey] = saveChangesButtons[optionKey] or {};
+    local group = saveChangesButtons[optionKey];
     element:SetScript("OnClick", function(self)
         if self:GetChecked() then
-            for _, button in ipairs(saveChangesButtons) do
+            for _, button in ipairs(group) do
                 if button ~= self then
                     button:SetChecked(false);
                 end
             end
-            GQ_OPTIONS[c.OPT_SAVECHANGES] = self.optionValue;
+            GQ_OPTIONS[optionKey] = self.optionValue;
         else
             self:SetChecked(true);
         end
     end);
-    table.insert(saveChangesButtons, element);
+    table.insert(group, element);
     return element;
 end
+
+local function CreateGroupLabel(name, text, xOffset)
+    local label = CreateFrame("Frame", name, optionsPanel);
+    label:SetPoint("TOPLEFT", xOffset, -(optionsPanel.elementIndex - 1) * optionsPanel.checkboxYOffset -
+        optionsPanel.margin);
+    label:SetWidth(100);
+    label:SetHeight(23);
+    label.fontString = label:CreateFontString(name .. "_FontString", "ARTWORK", "GameFontNormal");
+    label.fontString:SetPoint("LEFT", 3, 0);
+    label.fontString:SetText(text);
+    return label;
+end
+
+-- the gear group on the left, the action bar group (v54's column) on the right
+local SAVE_CHANGES_CHOICES = {
+    {"OPTVALUE_SAVECHANGES_ALWAYS", ALWAYS, "Always"},
+    {"OPTVALUE_SAVECHANGES_CHARMENU", nil, "Character menu open"},
+    {"OPTVALUE_SAVECHANGES_GQMENU", nil, "GearQuipper menu open"},
+    {"OPTVALUE_SAVECHANGES_NEVER", NEVER, "Never"}
+};
+local ACTION_BARS_COLUMN = 280;
 
 local function BuildOptionsPanel()
     -- FEATURES
@@ -104,28 +129,19 @@ local function BuildOptionsPanel()
     lblFeatures.fontString:SetText(c:GetText("Features"));
     optionsPanel.elementIndex = optionsPanel.elementIndex + 1;
 
-    lblSaveChanges = CreateFrame("Frame", "GqUiOptionElement_lblSaveChanges", optionsPanel);
-    lblSaveChanges:SetPoint("TOPLEFT", optionsPanel.margin,
-        -(optionsPanel.elementIndex - 1) * optionsPanel.checkboxYOffset - optionsPanel.margin);
-    lblSaveChanges:SetWidth(100);
-    lblSaveChanges:SetHeight(23);
-    lblSaveChanges.fontString = lblSaveChanges:CreateFontString("GqUiOptionElement_lblSaveChanges_FontString",
-        "ARTWORK", "GameFontNormal");
-    lblSaveChanges.fontString:SetPoint("LEFT", 3, 0);
-    lblSaveChanges.fontString:SetText(c:GetText("Save gear when:"));
+    lblSaveChanges = CreateGroupLabel("GqUiOptionElement_lblSaveChanges", c:GetText("Save gear when:"),
+        optionsPanel.margin);
+    lblSaveActionBars = CreateGroupLabel("GqUiOptionElement_lblSaveActionBars", c:GetText("Save action bars when:"),
+        ACTION_BARS_COLUMN + optionsPanel.margin);
     optionsPanel.elementIndex = optionsPanel.elementIndex + 1; -- spacing
 
-    chSaveAlways = CreateSaveChangesButton(ALWAYS or c:GetText("Always"), c.OPTVALUE_SAVECHANGES_ALWAYS);
-    optionsPanel.elementIndex = optionsPanel.elementIndex + 1; -- spacing
-
-    chSaveCharMenu = CreateSaveChangesButton(c:GetText("Character menu open"), c.OPTVALUE_SAVECHANGES_CHARMENU);
-    optionsPanel.elementIndex = optionsPanel.elementIndex + 1; -- spacing
-
-    chSaveGqMenu = CreateSaveChangesButton(c:GetText("GearQuipper menu open"), c.OPTVALUE_SAVECHANGES_GQMENU);
-    optionsPanel.elementIndex = optionsPanel.elementIndex + 1; -- spacing
-
-    chSaveNever = CreateSaveChangesButton(NEVER or c:GetText("Never"), c.OPTVALUE_SAVECHANGES_NEVER);
-    optionsPanel.elementIndex = optionsPanel.elementIndex + 1; -- spacing
+    for _, choice in ipairs(SAVE_CHANGES_CHOICES) do
+        local optionValue, text = c[choice[1]], choice[2] or c:GetText(choice[3]);
+        CreateSaveChangesButton(c.OPT_SAVECHANGES, text, optionValue, optionsPanel.margin);
+        CreateSaveChangesButton(c.OPT_SAVECHANGES_ACTIONBARS, text, optionValue,
+            ACTION_BARS_COLUMN + optionsPanel.margin);
+        optionsPanel.elementIndex = optionsPanel.elementIndex + 1; -- spacing
+    end
     optionsPanel.elementIndex = optionsPanel.elementIndex + 1; -- spacing
 
     chIgnoreManuallySwitchedItems = CreateOptionToggle(c.OPT_IGNOREMANUALITEMS,
@@ -198,7 +214,8 @@ local function BuildOptionsPanel()
     chHighlightChanges = CreateOptionToggle(c.OPT_HIGHLIGHTCHANGES, c:GetText("Highlight switched slots"));
     optionsPanel.elementIndex = optionsPanel.elementIndex + 1;
 
-    chConfirmChangesInChat = CreateOptionToggle(c.OPT_NOTIFYCHANGES, c:GetText("Confirm changes in chat (gear)"));
+    chConfirmChangesInChat = CreateOptionToggle(c.OPT_NOTIFYCHANGES,
+        c:GetText("Confirm changes in chat (gear and action bars)"));
     optionsPanel.elementIndex = optionsPanel.elementIndex + 1;
 
     chShowCurrentSetLabel = CreateOptionToggle(c.OPT_SHOWCURRENTSET, c:GetText("Show \"current set\" label"));
@@ -236,6 +253,7 @@ function c:InitOptions()
     c.OPT_NOTIFYQUEUES = "OPT_NOTIFYQUEUES";
     c.OPT_HIGHLIGHTCHANGES = "OPT_HIGHLIGHTCHANGES";
     c.OPT_SAVECHANGES = "OPT_SAVECHANGES";
+    c.OPT_SAVECHANGES_ACTIONBARS = "OPT_SAVECHANGES_ACTIONBARS";
     c.OPT_SHOWCURRENTSET = "OPT_SHOWCURRENTSET";
     c.OPT_SHOWITEMTOOLTIP = "OPT_SHOWITEMTOOLTIP";
     c.OPT_SHOWSLOTBACKDROPS = "OPT_SHOWSLOTBACKDROPS";
@@ -296,6 +314,9 @@ function c:InitOptions()
     end
 
     GQ_OPTIONS[c.OPT_SAVECHANGES] = GQ_OPTIONS[c.OPT_SAVECHANGES] or c.OPTVALUE_SAVECHANGES_GQMENU;
+    -- only sets with "Action bars" ticked save them (v54's default)
+    GQ_OPTIONS[c.OPT_SAVECHANGES_ACTIONBARS] = GQ_OPTIONS[c.OPT_SAVECHANGES_ACTIONBARS] or
+                                                   c.OPTVALUE_SAVECHANGES_ALWAYS;
     GQ_OPTIONS[c.OPT_SWITCHDELAY] = GQ_OPTIONS[c.OPT_SWITCHDELAY] or 200;
 
     -- main panel: built and registered only once (c:Init() runs again after a reset)
@@ -334,18 +355,17 @@ function c:SetCheckboxEnabled(frame, value, uncheckIfDisabled)
     end
 end
 
-function c:CreateOptionCheckButton(text, xOffset)
+function c:CreateOptionCheckButton(text, xOffset, name)
     xOffset = xOffset or 0;
+    name = name or ("GqUiOptionElement_" .. optionsPanel.elementIndex);
 
-    local element = CreateFrame("CheckButton", "GqUiOptionElement_" .. optionsPanel.elementIndex, optionsPanel,
-        "UICheckButtonTemplate");
+    local element = CreateFrame("CheckButton", name, optionsPanel, "UICheckButtonTemplate");
     -- size and clickable label area of GQ's original ChatConfigCheckButtonTemplate
     element:SetSize(24, 24);
     element:SetHitRectInsets(0, -145, 0, 0);
     element:SetPoint("TOPLEFT", 10 + xOffset,
         -(optionsPanel.elementIndex - 1) * optionsPanel.checkboxYOffset - optionsPanel.margin);
-    element.fontString = element:CreateFontString("GqUiOptionElement_" .. optionsPanel.elementIndex .. "_FontString",
-        "ARTWORK", "GameFontNormal");
+    element.fontString = element:CreateFontString(name .. "_FontString", "ARTWORK", "GameFontNormal");
     element.fontString:SetPoint("LEFT", 30, 0);
     element.fontString:SetText(text);
 
