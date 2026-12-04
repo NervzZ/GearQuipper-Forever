@@ -9,7 +9,8 @@ local c = gearquipper;
 --   {t = "macro", name = macro name, body = macro text (nil when several macros had that name)}
 --   {t = "mount", id = mount id}, {t = "pet", id = pet GUID}, {t = "flyout", id = flyout id}
 --   {t = "equipmentset", name = equipment set name}
---   {t = "other", kind = action type}: never placed or cleared by GearQuipper
+--   {t = "other", kind = action type}: never placed; a slot that holds one is never cleared or overwritten either
+--   (pet spells, companions, outfits: GearQuipper could not put them back)
 -- A spell saved at its highest rank follows the player's training (the highest known rank is placed).
 
 -- Auto-save: the player's own changes to the current set's bars are saved after a short pause. Changes to many slots at
@@ -27,6 +28,9 @@ local placing = false;
 local batch, batchToken = nil, 0;
 local lastSpecChange, lastBarEvent, quietUntil = -math.huge, -math.huge, -math.huge;
 local reapplyAfterCombat;
+-- saved actions the game could not pick up this session (an unlearned spell, a deleted macro): named in chat once,
+-- ignored when matching so they never hold a switch back in combat; placed again whenever the set is put on
+local unplaceable = setmetatable({}, {__mode = "k"});
 
 ----- [ reading ] -----
 
@@ -95,8 +99,11 @@ local function SpellTarget(saved, ctx)
     return saved.id;
 end
 
--- true when the live action already is the saved one
+-- true when the live action already is the saved one, or when the slot is left alone ("other" on either side)
 local function IsPlaced(live, saved, ctx)
+    if (live ~= c.VALUE_NONE and live.t == "other") or (saved ~= c.VALUE_NONE and saved.t == "other") then
+        return true;
+    end
     if live == c.VALUE_NONE or saved == c.VALUE_NONE then
         return live == saved;
     end
@@ -107,11 +114,10 @@ local function IsPlaced(live, saved, ctx)
         return live.id == SpellTarget(saved, ctx) or
                    (saved.max and live.max and live.name ~= nil and live.name == saved.name);
     elseif saved.t == "macro" then
-        return live.name == saved.name and (saved.body == nil or live.body == nil or live.body == saved.body);
+        -- the bar cannot tell two macros of one name apart, and an edited macro is still the same macro
+        return live.name == saved.name;
     elseif saved.t == "equipmentset" then
         return live.name == saved.name;
-    elseif saved.t == "other" then
-        return true;
     end
     return live.id == saved.id;
 end
@@ -221,7 +227,7 @@ function c:ActionBarsMatch(setName, strict)
     local ctx = NewContext();
     for _, slot in ipairs(c:GetActionSlots()) do
         local saved = bars[slot];
-        if saved ~= nil then
+        if saved ~= nil and not unplaceable[saved] then
             local live = ReadSlot(slot, ctx);
             if live == nil then
                 if strict then
@@ -241,52 +247,53 @@ end
 
 ----- [ placing ] -----
 
+-- returns the newly unplaceable actions
 local function PlaceAll(bars)
     local ctx, failed = NewContext(), {};
     for _, slot in ipairs(c:GetActionSlots()) do
         local saved = bars[slot];
-        if saved ~= nil and (saved == c.VALUE_NONE or saved.t ~= "other") then
-            if c:IsInCombat() then
-                return false;
-            end
+        if saved ~= nil then
             local live = ReadSlot(slot, ctx);
             if live ~= nil and not IsPlaced(live, saved, ctx) then
                 if saved == c.VALUE_NONE then
                     c:PickupAction(slot);
                 elseif PickupSaved(saved, ctx) then
                     c:PlaceAction(slot);
-                else
+                    unplaceable[saved] = nil;
+                elseif not unplaceable[saved] then
                     -- leave the slot as it is
+                    unplaceable[saved] = true;
                     table.insert(failed, Describe(saved));
                 end
                 ClearCursor();
             end
         end
     end
-    return true, failed;
+    return failed;
 end
 
--- Puts the set's saved actions on the bars (only the slots that differ). Returns false when combat stopped it, else
--- true; actions the game could not pick up are named in chat once and their slots left as they are.
+-- Puts the set's saved actions on the bars (only the slots that differ). Returns false when combat stopped it (in
+-- combat only bars that already match count as done), else true; actions the game could not pick up are named in chat
+-- once and their slots left as they are.
 function c:ApplyActionBars(setName)
     local bars = c:SetHasActionBars(setName) and c:LoadActionBars(setName);
     if not bars then
         return true;
     end
     if c:IsInCombat() then
-        return false;
+        return c:ActionBarsMatch(setName, true);
     end
     ClearCursor();
     placing = true;
-    local ok, done, failed = pcall(PlaceAll, bars);
+    local ok, failed = pcall(PlaceAll, bars);
     placing = false;
     if not ok then
-        error(done, 0);
+        error(failed, 0);
     end
-    if done and #failed > 0 then
+    if #failed > 0 then
         c:Println(c:GetText("Action bars of \"%s\": could not place %s.", setName, table.concat(failed, ", ")));
     end
-    return done;
+    return true;
 end
 
 -- Runs callback once the bars have settled after a recent spec change (at once otherwise).
@@ -315,16 +322,14 @@ local function ReapplyCurrent(triesLeft)
     if not c:SetHasActionBars(setName) then
         return;
     end
-    if c:IsSwitching() then
-        -- a switch (e.g. the spec's own set) is still landing; the set it leaves current gets its bars after it
+    if c:IsSwitching() or c:IsSwitchQueued() or c:IsTalentChangePending() or c:GetCursorType() ~= nil then
+        -- A switch decides the bars (e.g. the spec's own set, also one still waiting for a cast to end); the set it
+        -- leaves current gets its bars after it. Whatever the player holds on the cursor is never dropped.
         if triesLeft > 0 then
             C_Timer.After(REAPPLY_SWITCH_WAIT, function()
                 ReapplyCurrent(triesLeft - 1);
             end);
         end
-        return;
-    end
-    if c:IsSetQueued(setName) then
         return;
     end
     if not c:ApplyActionBars(setName) then
@@ -347,17 +352,36 @@ end
 ----- [ the set option ] -----
 
 -- Ticking the option saves the current bars into a set that has none; the worn set with different saved bars asks
--- whether to save or load them.
+-- whether to save or load them, and the option goes on with the answer.
 function c:SetActionBarsEnabled(setName, enabled)
     if not setName or setName == c.KEYWORD_PREVIOUSEQUIPMENT then
         return;
     end
+    if enabled and c:LoadActionBars(setName) and setName == c:LoadCurrentSetName() and
+        not c:ActionBarsMatch(setName) then
+        c:ShowActionBarsDialog(setName);
+        return;
+    end
     c:SaveActionBarsOption(setName, enabled);
-    if enabled then
-        if not c:LoadActionBars(setName) then
+    if enabled and not c:LoadActionBars(setName) then
+        c:SaveActionBars(setName);
+    end
+    c:RefreshSetList(true);
+end
+
+-- The dialog's Save (keep the bars as they are) or Load (put the set's bars on). A set that is no longer worn (the
+-- player switched while the dialog was open) only gets the option: its saved bars come with its next switch.
+function c:AnswerActionBarsDialog(setName, load)
+    if not c:LoadActionBars(setName) then
+        return; -- the set was removed
+    end
+    c:SaveActionBarsOption(setName, true);
+    if setName == c:LoadCurrentSetName() and not c:IsSwitching() then
+        if not load then
             c:SaveActionBars(setName);
-        elseif setName == c:LoadCurrentSetName() and not c:ActionBarsMatch(setName) then
-            c:ShowActionBarsDialog(setName);
+        elseif not c:ApplyActionBars(setName) then
+            reapplyAfterCombat = true;
+            c:Println(c:GetText("Action bars of \"%s\" are loaded once combat is over.", setName));
         end
     end
     c:RefreshSetList(true);

@@ -3,8 +3,9 @@
 -- puts the set's bars back after the gear, writing only the slots that differ. The player's own edits are saved into
 -- the current set ("Save action bars when:", default Always); a mass change (Forever's dual-spec wipe) and the switch's
 -- own placements never are. Spells saved at their highest rank follow training, a lower rank stays; an action the game
--- cannot pick up is named in chat and its slot left alone. v54's action slot data never opts a set in. Relog: the saved
--- bars stay, bars the game changes around the loading screen are not saved.
+-- cannot pick up is named in chat once per set and its slot left alone; an action GearQuipper could not put back (pet
+-- spell, companion) is never cleared or overwritten. An edited macro still matches. v54's action slot data never opts a
+-- set in. Relog: the saved bars stay, bars the game changes around the loading screen are not saved.
 local function writtenSlots(H)
     local slots, n = {}, 0;
     for _, write in ipairs(H.actionWrites) do
@@ -194,6 +195,16 @@ return {
         H.assertEq(gq:LoadActionBars("Tank")[3].name, "Burst", "Tank keeps the saved macro");
         H.assertEq(gq:LoadActionBars("Tank")[80].id, B.BLINK, "Tank keeps the saved spell");
         H.assertEq(gq:LoadCurrentSetName(), "Tank", "the switch still completes");
+        -- named once, and not counted as a difference (it never holds an in-combat weapon swap back)
+        H.assertTrue(gq:ActionBarsMatch("Tank", true), "what cannot be placed is not a difference");
+        H.clearChat();
+        H.switchTo(gq, "DPS");
+        H.assertChat("Action bars of \"DPS\": could not place Blink%.", "each set names its own once");
+        H.clearChat();
+        H.switchTo(gq, "Tank");
+        H.switchTo(gq, "DPS");
+        H.switchTo(gq, "Tank");
+        H.assertNoChat("could not place", "named only once");
 
         -- an edited macro is still found by its (unique) name; a mount the journal's filters hide by its spell
         H.learnSpell(B.BLINK, "Blink", 1);
@@ -206,15 +217,31 @@ return {
         H.assertEq(H.barSlot(80).id, B.BLINK, "relearned spell placed");
         H.assertEq(H.barSlot(13).id, B.HORSE, "hidden mount placed through its spell");
         H.hiddenMounts[B.HORSE] = nil;
+        H.assertTrue(gq:ActionBarsMatch("Tank", true), "the edited macro matches");
+        H.actionWrites = {};
+        H.switchTo(gq, "Tank");
+        gq:ApplyActionBars("Tank");
+        H.assertEq(#H.actionWrites, 0, "the edited macro is not rewritten");
 
-        -- action types GearQuipper cannot place are kept, never placed
+        -- action types GearQuipper cannot place (pet spells, companions, outfits) are never placed, and never removed
+        -- or overwritten either: GearQuipper could not put them back
         H.playerPlaceAction(8, {type = "companion", id = 5});
         H.advance(1);
         H.assertEq(gq:LoadActionBars("Tank")[8].t, "other", "saved as kept");
-        H.switchTo(gq, "DPS");
         H.actionWrites = {};
+        H.switchTo(gq, "DPS");
+        H.assertEq(H.barSlot(8) and H.barSlot(8).type, "companion", "DPS (slot 8 empty) keeps the companion");
+        H.playerPlaceAction(30, {type = "spell", id = 3716, subType = "pet"});
+        H.advance(1);
         H.switchTo(gq, "Tank");
-        H.assertFalse(writtenSlots(H)[8], "never placed");
+        H.assertFalse(writtenSlots(H)[8], "never written");
+        H.assertEq(H.barSlot(30) and H.barSlot(30).subType, "pet", "Tank (slot 30 empty) keeps the pet spell");
+        H.assertTrue(gq:ActionBarsMatch("Tank", true), "kept actions are no difference");
+        H.actionBars[H.barGroup][8] = B.spell(B.FROSTBOLT); -- changed without an event
+        H.assertTrue(gq:ActionBarsMatch("Tank", true), "a saved kept action is no difference either");
+        H.actionBars[H.barGroup][8] = {type = "companion", id = 5};
+        H.playerClearSlot(30);
+        H.advance(1);
 
         -- an edit right before a switch still goes into the set that was worn
         H.playerPlaceSpell(9, B.ARCANE);
@@ -239,7 +266,8 @@ return {
         H.switchTo(gq, "DPS");
         H.assertEq(#H.actionWrites, 0, "unticked DPS leaves the bars alone");
         H.switchTo(gq, "Tank");
-        B.assertBars(B.LAYOUT_A, "session ends in Tank", {[1] = B.spell(B.FIREBALL3), [8] = false, [9] = B.spell(B.ARCANE)});
+        B.assertBars(B.LAYOUT_A, "session ends in Tank", {[1] = B.spell(B.FIREBALL3),
+            [8] = {type = "companion", id = 5}, [9] = B.spell(B.ARCANE)});
         H.assertEq(#H.blocked, 0, "nothing blocked");
         panel.close();
     end,

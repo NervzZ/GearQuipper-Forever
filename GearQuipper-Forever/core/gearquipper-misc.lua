@@ -141,8 +141,9 @@ function c:AffectsOnlyWeapons(setName, currentSetName)
             return false;
         end
     end
-    -- action bars cannot change in combat
-    if c:SetHasActionBars(setName) and not c:ActionBarsMatch(setName, true) then
+    -- action bars cannot change in combat ($PREVIOUSEQUIPMENT brings the previous set's bars)
+    local barsSetName = setName == c.KEYWORD_PREVIOUSEQUIPMENT and c:LoadPreviousSetName() or setName;
+    if c:SetHasActionBars(barsSetName) and not c:ActionBarsMatch(barsSetName, true) then
         return false;
     end
     return true;

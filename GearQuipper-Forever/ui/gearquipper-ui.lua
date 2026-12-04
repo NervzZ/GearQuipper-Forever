@@ -537,7 +537,7 @@ function c:ShowRemoveSetDialog(setName)
 end
 
 -- Ticking "Action bars" on the worn set whose saved bars differ from the bars: save them or load the set's.
--- Cancel (or Escape) leaves the set without action bars.
+-- Cancel (or Escape) leaves the option off.
 function c:ShowActionBarsDialog(setName)
     if not setName then
         return;
@@ -550,20 +550,10 @@ function c:ShowActionBarsDialog(setName)
         button2 = CANCEL,
         button3 = c:GetText("Load"),
         OnAccept = function(self, data)
-            if data and c:LoadActionBarsOption(data) then
-                c:SaveActionBars(data);
-            end
-        end,
-        OnCancel = function(self, data)
-            if data then
-                c:SaveActionBarsOption(data, false);
-                c:RefreshSetList(true);
-            end
+            c:AnswerActionBarsDialog(data, false);
         end,
         OnAlt = function(self, data)
-            if data and c:LoadActionBarsOption(data) and not c:IsSwitching() then
-                c:ApplyActionBars(data);
-            end
+            c:AnswerActionBarsDialog(data, true);
         end,
         timeout = 0,
         whileDead = true,

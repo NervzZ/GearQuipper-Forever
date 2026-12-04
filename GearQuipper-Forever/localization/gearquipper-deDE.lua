@@ -208,6 +208,7 @@ L["Saves your action bars with this set and puts them back when you equip it, al
 L["<%s> Saved action bars."]                                                                            = "<%s> Aktionsleisten gespeichert.";
 L["<%s> Saved action slot %s: %s"]                                                                      = "<%s> Aktionsplatz %s gespeichert: %s";
 L["Action bars of \"%s\": could not place %s."]                                                         = "Aktionsleisten von \"%s\": %s konnte nicht platziert werden.";
+L["Action bars of \"%s\" are loaded once combat is over."]                                              = "Die Aktionsleisten von \"%s\" werden nach dem Kampf geladen.";
 L["Macro \"%s\""]                                                                                       = "Makro \"%s\"";
 L["mount"]                                                                                              = "Reittier";
 L["pet"]                                                                                                = "Haustier";
