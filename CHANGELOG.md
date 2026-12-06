@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1
+
+- Each character has its own sets again. WoW Forever gives characters a first name and a surname, and GearQuipper told characters apart by the first name only, so every character with the same first name shared the same sets, event bindings and current set. Sets are now saved under the full name
+- Sets that characters with the same first name shared go to the character that carries most of their items (worn or in the bags), with their event bindings, the first time it logs in. A character carrying none of them starts with its own Default set. A set whose items are mostly in the bank comes over when that character opens its bank
+
 ## 1.2.0
 
 - Action bars per set are back from the original GearQuipper, off by default: tick **Action bars** in a set's right-click menu and the set saves your action bars and puts them back when you equip it (after the gear). Only slots that differ are changed; something the game cannot place (a spell you no longer know, a deleted macro) is named in chat once and its slot left as it is. Actions GearQuipper could not put back (pet spells, companions) are never removed from your bars

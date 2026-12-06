@@ -81,6 +81,31 @@ function c:IsForever()
 end
 
 ---------------------------------------------------------------------------
+-- character
+---------------------------------------------------------------------------
+-- Forever names are regional unique names: UnitName returns the first name and the surname (retail: name, realm),
+-- and many players give all their characters one first name. Only the full name tells them apart.
+-- Returns fullName, firstName; nil when the name cannot be read. Unmodified: the identity Blizzard's NameUtil.IsPlayerMe
+-- checks.
+function c:GetPlayerNames()
+    local ok, name, surname = pcall(UnitNameUnmodified or UnitName, "player");
+    if not ok or issecretvalue(name) or type(name) ~= "string" or name == "" then
+        return nil;
+    end
+    if issecretvalue(surname) then
+        surname = nil; -- keyed by the first name as up to 1.2.0 rather than failing
+    end
+    local consts = Constants and Constants.CharacterNameSeparatorConsts;
+    local separator = consts and consts.CHARACTERNAME_SURNAME_SEPARATOR or " ";
+    if type(surname) == "string" and surname ~= "" then
+        return name .. separator .. surname, name;
+    end
+    -- Blizzard's NameUtil: the name may also come as "First Surname" in one string
+    local at = name:find(separator, 1, true);
+    return name, at and at > 1 and name:sub(1, at - 1) or name;
+end
+
+---------------------------------------------------------------------------
 -- items
 ---------------------------------------------------------------------------
 -- Canonical item string used for storage and every comparison:

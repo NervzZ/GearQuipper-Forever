@@ -9,7 +9,7 @@ local lastMapId, lastDruidForm, lastPaladinAura, lastWarriorStance, lastSpecGrou
 local druidShapeshiftPending, paladinAuraPending, warriorStancePending, unitAuraPending;
 local lastGearAndBagsCache, enchantSnapshotPinned, enchantCheckPending;
 local talentChangeId, talentChangePending = 0, false;
-local charName;
+local charName, charFirstName;
 
 local timeoutHighlightButtons = 1;
 
@@ -58,15 +58,22 @@ c.SWITCHARG_ONFINISHED = "SWITCHARG_ONFINISHED";
 c.SWITCHARG_SETNAME = "SWITCHARG_SETNAME";
 c.SWITCHARG_QUEUE_CAUSE = "SWITCHARG_QUEUE_CAUSE";
 
+-- The key of this character's saved data: its full name (first name + surname on Forever).
 function c:GetCharName()
     if not charName then
-        local name = c:SafeCall(UnitName, "player");
-        if name and name ~= UNKNOWNOBJECT then
-            charName = name;
+        local fullName, firstName = c:GetPlayerNames();
+        if fullName and firstName ~= UNKNOWNOBJECT then
+            charName, charFirstName = fullName, firstName;
         end
-        return name;
+        return fullName;
     end
     return charName;
+end
+
+-- GearQuipper 1.2.0 and older keyed the saved data by this name (see c:ClaimSharedSets)
+function c:GetCharFirstName()
+    c:GetCharName();
+    return charFirstName;
 end
 
 function c:GetRealmName()
@@ -693,6 +700,7 @@ c.eventFrame:HookScript("OnEvent", function(self, event, arg1, arg2, arg3)
         local currentRealmName, currentCharName = c:GetRealmName(), c:GetCharName();
         if not c.currentSession or c.currentSession["realmName"] ~= currentRealmName or c.currentSession["charName"] ~=
             currentCharName then
+            c:ClaimSharedSets();
             c:CreateDefaultSet();
             c:CreatePreviousEquipmentSet();
 
@@ -763,6 +771,8 @@ c.eventFrame:HookScript("OnEvent", function(self, event, arg1, arg2, arg3)
         c:SpellAuraApplied();
     elseif event == "BANKFRAME_OPENED" or event == "BANKFRAME_CLOSED" then
         c:SetBankOpen(event == "BANKFRAME_OPENED");
+        -- sets mostly in the bank come over when it opens, sets taken out of it when it closes
+        c:ClaimSharedSets();
         if GqUiFrame and GqUiFrame:IsVisible() then
             -- timeout neccessary for closing event
             C_Timer.After(c:GetLatency(SwitchDelay()) / 1000, function()

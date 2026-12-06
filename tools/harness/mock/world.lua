@@ -3,8 +3,9 @@
 -- client fires).
 local H = ...;
 
+-- Forever names: first name + surname (UnitName returns both); GetRealmName() is "" there
 H.player = {
-    name = "Testchar", realm = "Testrealm", class = "WARRIOR", className = "Warrior", classId = 1,
+    name = "Testchar", surname = nil, realm = "Testrealm", class = "WARRIOR", className = "Warrior", classId = 1,
     race = "Human", level = 60, faction = "Alliance", specGroup = 1, numSpecGroups = 2,
     specIds = {1482, 1483}, -- spec id written into item links, per spec group
     afk = false, dnd = false, pvp = false, dead = false, mounted = false, taxi = false, stealthed = false,
@@ -96,9 +97,18 @@ local function isPlayer(unit)
     return unit == "player";
 end
 
+-- Forever names are regional unique names: UnitName returns the first name and the surname (retail: name, realm)
+Constants = Constants or {};
+Constants.CharacterNameSeparatorConsts = {CHARACTERNAME_SURNAME_SEPARATOR = " ", CHARACTERNAME_REALMNAME_SEPARATOR = "-"};
+function UnitNameUnmodified(unit)
+    if isPlayer(unit) then
+        return H.player.name, H.player.surname;
+    end
+    return UnitName(unit);
+end
 function UnitName(unit)
     if isPlayer(unit) then
-        return H.player.name, nil;
+        return H.player.name, H.player.surname;
     end
     if H.nameplates[unit] or unit == "target" or unit == "mouseover" then
         if H.restricted then
