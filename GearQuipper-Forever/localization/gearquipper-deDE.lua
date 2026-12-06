@@ -123,6 +123,7 @@ L["Set \"%s\" was incompletely pulled from bank."]                              
 L["Set \"%s\" was incompletely pushed to bank."]                                                        = "Set \"%s\" unvollständig eingelagert.";
 L["Set does not match conditions."]                                                                     = "Set erfüllt Bedingungen nicht.";
 L["Set switch delay: %sms"]                                                                             = "Setwechsel-Verzögerung: %sms";
+L["Sets saved for every character named %s now belong to this character: %s."]                          = "Die für alle Charaktere namens %s gespeicherten Sets gehören jetzt diesem Charakter: %s.";
 L["Show \"current set\" label"]                                                                         = "Zeige \"Aktuelles Set\"-Label";
 L["Show data broker tooltip"]                                                                           = "Zeige Tooltip für Data-Broker";
 L["Show item tooltips"]                                                                                 = "Zeige Ausrüstungs-Tooltips"

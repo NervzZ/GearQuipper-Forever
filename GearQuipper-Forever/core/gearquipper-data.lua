@@ -78,6 +78,120 @@ function c:InitDatabase()
     end
 end
 
+-- Up to 1.2.0 the saved data was keyed by the first name only, so on Forever every character with the same first
+-- name shared one entry. At login and at the bank (bank items count while it is open) a character keyed by its full
+-- name takes the sets of that old entry whose items it mostly carries (worn, in the bags), with their event bindings;
+-- the first character to take a set also takes the sets without items and the bindings to no set ([Previous set],
+-- [Previous equipment]). A binding for an event the character already binds is dropped (its own one wins). Sets
+-- nobody carries stay for later; the old entry is deleted once it has no set left.
+function c:ClaimSharedSets()
+    local realm = GQ_DATA[c:GetRealmName()];
+    local fullName, firstName = c:GetCharName(), c:GetCharFirstName();
+    if not fullName or not firstName or fullName == firstName then
+        return;
+    end
+    -- Forever's character creation requires a surname: an entry under the bare first name is 1.2.0's shared one
+    local old, own = realm[firstName], realm[fullName];
+    if type(old) ~= "table" or type(old[FIELD_SETS]) ~= "table" or type(own) ~= "table" then
+        return;
+    end
+    local oldSets = old[FIELD_SETS];
+
+    local carried = {};
+    for slotId in pairs(c:GetSlotInfo()) do
+        if slotId ~= INVSLOT_AMMO then
+            carried[c:GetItemString(slotId)] = true;
+        end
+    end
+    for _, bagIds in ipairs({c:GetBagIds(), c:GetBankBagIds()}) do
+        for _, bagId in ipairs(bagIds) do
+            for slotId = 1, c:GetContainerNumSlots(bagId) do
+                carried[c:GetItemString(c:GetContainerItemLink(bagId, slotId))] = true;
+            end
+        end
+    end
+
+    local claimed, itemless = {}, {};
+    for setName, set in pairs(oldSets) do
+        if setName ~= c.KEYWORD_PREVIOUSEQUIPMENT and type(set) == "table" and not own[FIELD_SETS][setName] then
+            -- a partial set is its ticked slots only (the others keep stale items)
+            local partial, states = set[FIELD_OPT_PARTIAL], type(set[FIELD_SLOTSTATES]) == "table" and
+                set[FIELD_SLOTSTATES] or {};
+            local total, owned = 0, 0;
+            for slotId, value in pairs(type(set[FIELD_SLOTS]) == "table" and set[FIELD_SLOTS] or {}) do
+                local itemString = (not partial or states[slotId]) and type(value) == "string" and
+                    c:NormalizeItemString(value);
+                if itemString then
+                    total = total + 1;
+                    if carried[itemString] then
+                        owned = owned + 1;
+                    end
+                end
+            end
+            if total == 0 then
+                tinsert(itemless, setName);
+            elseif owned * 2 > total then
+                tinsert(claimed, setName);
+            end
+        end
+    end
+    if #claimed == 0 then
+        return;
+    end
+    -- whatever belongs to no set leaves the old entry with its first claim
+    for _, setName in ipairs(itemless) do
+        tinsert(claimed, setName);
+    end
+    table.sort(claimed);
+
+    local isClaimed = {};
+    for _, setName in ipairs(claimed) do
+        own[FIELD_SETS][setName] = oldSets[setName];
+        oldSets[setName] = nil;
+        isClaimed[setName] = true;
+    end
+
+    local kept, moved = {}, false;
+    for _, binding in ipairs(type(old[FIELD_EVENTS]) == "table" and old[FIELD_EVENTS] or {}) do
+        local setName = type(binding) == "table" and binding[c.FIELD_NAME];
+        if setName and (isClaimed[setName] or setName == c.KEYWORD_PREVIOUSEQUIPMENT or not oldSets[setName]) then
+            if not c:BindingExists(binding) then
+                tinsert(own[FIELD_EVENTS], binding);
+                moved = true;
+            end
+        else
+            tinsert(kept, binding);
+        end
+    end
+    old[FIELD_EVENTS] = kept;
+    if moved and own[FIELD_EVENTS_ENABLED] == nil then
+        own[FIELD_EVENTS_ENABLED] = old[FIELD_EVENTS_ENABLED];
+    end
+
+    if own[FIELD_CURRENTSET] == nil and isClaimed[old[FIELD_CURRENTSET]] then
+        own[FIELD_CURRENTSET] = old[FIELD_CURRENTSET];
+        if isClaimed[old[FIELD_LASTSET]] then
+            own[FIELD_LASTSET] = old[FIELD_LASTSET];
+        end
+    end
+
+    local left = false;
+    for setName in pairs(oldSets) do
+        if setName ~= c.KEYWORD_PREVIOUSEQUIPMENT then
+            left = true;
+        end
+    end
+    if not left then
+        realm[firstName] = nil;
+    end
+
+    c:Println(c:GetText("Sets saved for every character named %s now belong to this character: %s.", firstName,
+        table.concat(claimed, ", ")));
+    c:RefreshSetList();
+    c:RefreshEventEntries();
+    c:SetPaperDollLabelText();
+end
+
 ----- [ sets ] -----
 
 function c:LoadSetNames(includePrevious)
