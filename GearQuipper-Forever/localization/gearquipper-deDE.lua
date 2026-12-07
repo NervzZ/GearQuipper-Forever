@@ -193,6 +193,7 @@ L["Protect set items from deleting"]                                            
 L["set %s"]                                                                                             = "Set %s";
 L["sets %s"]                                                                                            = "Sets %s";
 L["Are you sure you want to sell %s? This item is saved in %s."]                                        = "Möchtest du %s wirklich verkaufen? Dieser Gegenstand ist in %s gespeichert.";
+L["GearQuipper bought back %s: this item is saved in %s. Sell it anyway?"]                              = "GearQuipper hat %s zurückgekauft: Dieser Gegenstand ist in %s gespeichert. Trotzdem verkaufen?";
 L["This item is saved in %s. Destroy it anyway?"]                                                       = "Dieser Gegenstand ist in %s gespeichert. Trotzdem zerstören?";
 L["This item is saved in %s. Refund it anyway?"]                                                        = "Dieser Gegenstand ist in %s gespeichert. Trotzdem zurückgeben?";
 L["Destroy anyway"]                                                                                     = "Trotzdem zerstören";

@@ -36,10 +36,15 @@ local function dialogShown()
     return GqSellGuardDialog ~= nil and GqSellGuardDialog:IsShown();
 end
 
-local function assertAsked(H, itemName, setText, msg)
+-- boughtBack: the question GQ asks after it bought the item back (the sale was not caught before)
+local function assertAsked(H, itemName, setText, msg, boughtBack)
     H.assertTrue(dialogShown(), msg .. ": GQ asks");
     local text = H.stripColors(GqSellGuardDialogText:GetText() or "");
-    for _, part in ipairs({"Are you sure you want to sell", itemName, "This item is saved in " .. setText .. "."}) do
+    local parts = {"Are you sure you want to sell", itemName, "This item is saved in " .. setText .. "."};
+    if boughtBack then
+        parts = {"GearQuipper bought back", itemName, "this item is saved in " .. setText .. ". Sell it anyway?"};
+    end
+    for _, part in ipairs(parts) do
         H.assertTrue(text:find(part, 1, true), msg .. ": question mentions '" .. part .. "' (" .. text .. ")");
     end
 end
@@ -352,7 +357,7 @@ local function moving(H, gq)
     settle(H);
     H.assertInBags("headA", 1, "bought back");
     H.assertEq(#H.buybackCalls, 1, "the fallback buy-back");
-    assertAsked(H, "Helm of the Bastion", "sets Default, Tank", "drop on the merchant");
+    assertAsked(H, "Helm of the Bastion", "sets Default, Tank", "drop on the merchant", true);
     answer(false);
     settle(H);
     assertGuarded(H, "headA", "guarded again after the buy-back");
@@ -654,7 +659,7 @@ local function combat(H, gq)
     H.setCombat(false);
     settle(H);
     H.assertInBags("headA", 1, "bought back after combat");
-    assertAsked(H, "Helm of the Bastion", "sets Default, Tank", "after combat");
+    assertAsked(H, "Helm of the Bastion", "sets Default, Tank", "after combat", true);
     answer(false);
     settle(H);
     assertOverlaysMatch(H, "after combat");
@@ -721,6 +726,184 @@ local function yesDuringBuyback(H, gq)
     H.assertSlotButtonsUntouched();
 end
 
+-- A Yes given in combat counts at once, though GQ's own sale waits for the end of combat: when the player sells that
+-- copy by hand meanwhile (dropped onto the merchant), it is not bought back and the other copy is not sold as well,
+-- also when the merchant is closed before combat ends
+local function yesInCombatSoldByHand(closeFirst)
+    return function(H, gq)
+        H.advance(1);
+        gq:SaveSet("Tank", false); -- two Signets of Twins
+        H.playerEquip("ringA", 11);
+        H.playerEquip("ringB", 12);
+        H.advance(0.5);
+        H.assertInBags("twinRing", 2);
+        H.openMerchant();
+        H.openBags("combined");
+        H.advance(0.2);
+        H.setCombat(true);
+        H.advance(0.6);
+        local _, bag, slot = assertGuarded(H, "twinRing", "in combat");
+        H.clickBagSlot(bag, slot, "RightButton");
+        assertAsked(H, "Signet of Twins", "sets Default, Tank", "in combat");
+        answer(true);
+        settle(H);
+        H.assertInBags("twinRing", 2, "not sold in combat");
+        H.dragBagSlot(bag, slot);
+        H.dropOnMerchant();
+        settle(H);
+        H.assertInBags("twinRing", 1, "the player's own sale goes through in combat");
+        if closeFirst then
+            H.closeMerchant();
+            H.advance(0.2);
+        end
+        H.setCombat(false);
+        settle(H, 3);
+        if closeFirst then
+            H.openMerchant();
+            settle(H, 3);
+        end
+        H.assertInBags("twinRing", 1, "the other copy is not sold as well");
+        H.assertEq(#H.buybackCalls, 0, "the confirmed sale is not bought back");
+        H.assertFalse(dialogShown(), "no question");
+        H.assertEq(#H.blocked, 0, "no blocked call");
+    end;
+end
+
+-- A grey item still saved in a set (old leveling gear) gets no GQ button and no marks: a right-click sells it
+local function greySetItem(H, gq)
+    H.advance(1);
+    gq:SaveSet("Tank", false); -- the grey shirt is part of it
+    H.playerEquip("shirt", 4);
+    H.advance(0.5);
+    H.openMerchant();
+    H.openBags("combined");
+    H.advance(0.6);
+    local bag, slot = H.bagSlotOf("greyShirt");
+    H.assertFalse(overlayAt(H, bag, slot), "no GQ button over the grey set item");
+    H.assertEq(H.clickBagSlot(bag, slot, "RightButton"), H.bagSlotButton(bag, slot), "the slot takes the right-click");
+    settle(H);
+    H.assertEq(H.countItem("greyShirt"), 0, "sold");
+    H.assertEq(#H.buybackCalls, 0, "not bought back");
+    H.assertFalse(dialogShown(), "no question");
+end
+
+local function greySetup(H)
+    H.defineItem({key = "greyShirt", name = "Frayed Shirt", equipLoc = "INVTYPE_BODY", quality = 0});
+    H.equip("greyShirt", 4);
+    H.give("shirt");
+end
+
+-- A full buyback list (leveling: junk sold all the time). Assumed client behaviour: a sale into a full list shows the
+-- new entry first for one frame, then last, so GQ reads the same sale twice. A sale the player confirmed stays
+-- confirmed: neither read buys it back, and no second question follows. An item sold by accident still is.
+local function readNewEntryTwice(H)
+    local link, rotateUntil = GetBuybackItemLink, nil;
+    GetBuybackItemLink = function(index)
+        if rotateUntil and H.frameNo <= rotateUntil and #H.buyback == 12 then
+            index = index == 1 and 12 or index - 1;
+        end
+        return link(index);
+    end;
+    -- the client's view is consistent: a buy-back by index in that frame takes the entry shown there
+    local buyback = BuybackItem;
+    BuybackItem = function(index)
+        if rotateUntil and H.frameNo <= rotateUntil and #H.buyback == 12 then
+            index = index == 1 and 12 or index - 1;
+        end
+        return buyback(index);
+    end;
+    local addMoney = H.addMoney;
+    H.addMoney = function(delta)
+        if delta > 0 and #H.buyback == 12 then
+            rotateUntil = H.frameNo + 1;
+        end
+        return addMoney(delta);
+    end;
+end
+
+local function fillBuybackList(H)
+    for _ = 1, 12 do
+        H.sellBagItem(H.bagSlotOf("junk"));
+        H.advance(0.05 + H.latency);
+    end
+    settle(H);
+    H.assertEq(#H.buyback, 12, "buyback list full");
+end
+
+local function fullListSeenTwice(H, gq)
+    readNewEntryTwice(H);
+    H.advance(1);
+    gq:SaveSet("Tank", false);
+    H.wearSetBPieces();
+    gq:SaveSet("DPS", false);
+    H.openMerchant();
+    H.openBags("combined");
+    H.advance(0.2);
+    fillBuybackList(H);
+
+    local _, bag, slot = assertGuarded(H, "headA", "full list");
+    H.clickBagSlot(bag, slot, "RightButton");
+    assertAsked(H, "Helm of the Bastion", "sets Default, Tank", "full list");
+    answer(true);
+    settle(H, 3);
+    H.assertEq(H.countItem("headA"), 0, "the confirmed sale stays sold");
+    H.assertEq(#H.buybackCalls, 0, "not bought back");
+    H.assertFalse(dialogShown(), "no second question");
+
+    -- an item sold without GQ's question (dropped onto the merchant) is still bought back, once
+    bag, slot = H.bagSlotOf("chestA");
+    H.dragToMerchant(bag, slot);
+    settle(H, 3);
+    H.assertInBags("chestA", 1, "the chest is bought back");
+    H.assertEq(#H.buybackCalls, 1, "once");
+    assertAsked(H, "Bastion Breastplate", "sets Default, Tank", "dropped chest", true);
+    answer(true);
+    settle(H, 3);
+    H.assertEq(H.countItem("chestA"), 0, "sold after Yes");
+    H.assertEq(#H.buybackCalls, 1, "the confirmed chest is not bought back again");
+    H.assertFalse(dialogShown(), "no third question");
+end
+
+local function twelveJunk(H)
+    for _ = 1, 12 do
+        H.give("junk");
+    end
+end
+
+-- Two Signets of Twins, full list read twice: copy A sold by accident, its buy-back refused, Yes (A stays sold); then
+-- copy B dropped onto the merchant: only B is bought back, A's confirmed sale is not taken back with it
+local function fullListTwins(H, gq)
+    readNewEntryTwice(H);
+    H.advance(1);
+    gq:SaveSet("Tank", false); -- two Signets of Twins
+    H.playerEquip("ringA", 11);
+    H.playerEquip("ringB", 12);
+    H.advance(0.5);
+    H.openMerchant();
+    H.advance(0.2);
+    fillBuybackList(H);
+    H.failNextBuyback = true;
+    H.dragToMerchant(H.bagSlotOf("twinRing"));
+    H.assertTrue(H.waitFor(function()
+        return #H.uiErrors > 0;
+    end, 3), "the server refuses the buy-back of A");
+    assertAsked(H, "Signet of Twins", "sets Default, Tank", "copy A", true);
+    answer(true);
+    settle(H, 3);
+    H.assertInBags("twinRing", 1, "copy A stays sold");
+    H.dragToMerchant(H.bagSlotOf("twinRing"));
+    settle(H, 3);
+    H.assertInBags("twinRing", 1, "copy B is bought back, copy A is not");
+    H.assertEq(#H.buybackCalls, 2, "one buy-back each");
+    assertAsked(H, "Signet of Twins", "sets Default, Tank", "copy B", true);
+    answer(false);
+end
+
+local function twinsAndJunk(H)
+    twoTwinsSetup(H);
+    twelveJunk(H);
+end
+
 return {
     variants = {
         {name = "right-click asks first: Blizzard's combined bags", run = rightClick("combined")},
@@ -739,5 +922,12 @@ return {
             latency = 0.3},
         {name = "Yes while another copy is bought back (latency 0.15)", run = yesDuringBuyback, setup = twoTwinsSetup,
             latency = 0.15},
+        {name = "Yes in combat, then sold by hand", run = yesInCombatSoldByHand(false), setup = twoTwinsSetup},
+        {name = "Yes in combat, then sold by hand, merchant closed before combat ends", run = yesInCombatSoldByHand(true),
+            setup = twoTwinsSetup},
+        {name = "grey set item: no button, sold", run = greySetItem, setup = greySetup},
+        {name = "full buyback list, a sale read twice", run = fullListSeenTwice, setup = twelveJunk},
+        {name = "full buyback list, two copies, a sale read twice (latency 0.15)", run = fullListTwins,
+            setup = twinsAndJunk, latency = 0.15},
     },
 };
