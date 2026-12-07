@@ -1,12 +1,14 @@
 -- (x) Sell guard: a set item the player cannot spare is bought back as soon as it shows up in the merchant's buyback
--- list, then GQ asks "Are you sure you want to sell ...? This item is saved in set ...". No keeps it; Yes sells it
--- again, once. Every sell path is covered (right-click, drag, the trade-timer popup, another add-on's burst of
--- UseContainerItem calls, a junk-selling ticker, Sell All Junk) because GQ only reads the buyback list. A spare copy,
--- an item in no set and a sale with the option off stay sold; nothing is bought back or sold again in combat; a full
--- buyback list (the oldest entry drops out, even with the same link) is handled; closing the merchant drops the
--- questions; a junk seller that keeps selling the item is given up after 3 buy-backs with one chat hint; gold ends
--- where it would without the guard. A spec swap (it changes every buyback link) neither undoes a confirmed sale nor
--- loses an item waiting for the next merchant.
+-- list, then GQ asks "GearQuipper bought back ...: this item is saved in set .... Sell it anyway?". No keeps it; Yes
+-- sells it again, once. Every sell path is covered (right-click, drag, the trade-timer popup, another add-on's burst of
+-- UseContainerItem calls, an add-on that keeps selling) because GQ only reads the buyback list. A spare copy, an item
+-- in no set, a grey item (left to junk sellers: a junk-selling ticker, Sell All Junk) and a sale with the option off
+-- stay sold; nothing is bought back or sold again in combat; a full buyback list (the oldest entry drops out, even with
+-- the same link) is handled; closing the merchant drops the questions; an add-on that keeps selling the item is given
+-- up after 3 buy-backs with one chat hint; gold ends where it would without the guard. A spec swap (it changes every
+-- buyback link) neither undoes a confirmed sale nor loses an item waiting for the next merchant. A Yes is never undone:
+-- a failed buy-back is not tried again after it, also not at the next merchant. An item waiting for the next merchant
+-- is not bought back once it is no longer needed (taken out of its sets, another copy obtained).
 -- No bag window is open here, so GQ has no button over the slots: H.sellBagItem is the slot's own right-click, as on a
 -- slot GQ does not cover (a bag add-on it does not know, a slot first seen in combat). The right-click GQ catches
 -- before the sale is scenario 26.
@@ -26,7 +28,7 @@ end
 local function assertAsked(H, itemName, setText, msg)
     H.assertTrue(dialogShown(), msg .. ": GQ asks");
     local text = dialogText(H);
-    for _, part in ipairs({"Are you sure you want to sell", itemName, "This item is saved in " .. setText .. "."}) do
+    for _, part in ipairs({"GearQuipper bought back", itemName, "this item is saved in " .. setText .. ". Sell it anyway?"}) do
         H.assertTrue(text:find(part, 1, true), msg .. ": question mentions '" .. part .. "' (" .. text .. ")");
     end
 end
@@ -218,14 +220,66 @@ local function burst(H, gq)
     H.assertEq(H.money, start + earned + chestPrice);
 end
 
--- Leatrix Plus style: a ticker sells every grey item in the bags while the merchant is open
-local function junkTicker(H, gq)
+-- An add-on that keeps selling a set item while the merchant is open (a sell list): given up after 3 buy-backs
+local function repeatingSeller(H, gq)
+    prepare(H, gq);
+    H.assertInBags("headA", 1);
+    local ticker = C_Timer.NewTicker(0.2, function()
+        for _, loc in ipairs(H.find("headA")) do
+            if loc.kind == "bag" then
+                local info = C_Container.GetContainerItemInfo(loc.bag, loc.slot);
+                if info and not info.isLocked then
+                    C_Container.UseContainerItem(loc.bag, loc.slot);
+                end
+            end
+        end
+    end, 500);
+    settle(H, 8);
+    ticker:Cancel();
+    H.assertEq(callsFor(H, "headA"), 3, "bought back 3 times, then given up");
+    H.assertEq(H.countItem("headA"), 0, "the seller won");
+    H.assertEq(chatCount(H, "keeps selling [Helm of the Bastion] (saved in sets Default, Tank)"), 1, "one chat hint");
+    H.assertFalse(dialogShown(), "no question left for an item that is gone");
+    settle(H, 3);
+    H.assertEq(callsFor(H, "headA"), 3, "no further buy-back at this merchant");
+
+    -- a new visit starts a new count
+    H.closeMerchant();
+    H.advance(0.2);
+    H.openMerchant();
+    H.advance(0.2);
+    H.assertEq(callsFor(H, "headA"), 3, "an old sale is not bought back at the next merchant");
+end
+
+-- Grey items are left to junk sellers: a grey still saved in a set (old leveling gear) sold by Sell All Junk or by a
+-- junk-selling ticker (Leatrix Plus, EllesmereUI style) stays sold, with no question, also at the next merchant
+local function greyLeftToJunkSellers(H, gq)
     H.advance(1);
     gq:SaveSet("Tank", false); -- the grey shirt is part of it
     H.assertEq(gq:LoadSlot(4, "Tank"), gq:GetItemString(4), "grey shirt saved");
     H.playerEquip("shirt", 4);
     H.advance(0.5);
     H.assertInBags("greyShirt", 1);
+    H.openMerchant();
+    H.advance(0.2);
+    local bag, slot = H.bagSlotOf("greyShirt");
+    H.assertFalse(gq:GetSellProtectedItems()[gq:GetItemString(C_Container.GetContainerItemLink(bag, slot))],
+        "a grey set item is not protected");
+    H.sellAllJunk();
+    settle(H);
+    H.assertEq(H.countItem("greyShirt"), 0, "Sell All Junk sold the grey set item");
+    H.assertEq(H.countItem("junk"), 0, "the rest of the junk sold");
+    H.assertEq(#H.buybackCalls, 0, "no buy-back of a grey item");
+    H.assertFalse(dialogShown(), "no question");
+    H.closeMerchant();
+    H.advance(0.2);
+    H.openMerchant();
+    settle(H);
+    H.assertEq(#H.buybackCalls, 0, "nothing bought back at the next merchant");
+    H.closeMerchant();
+    H.advance(0.2);
+
+    H.give("greyShirt");
     H.openMerchant();
     H.advance(0.2);
     local ticker = C_Timer.NewTicker(0.2, function()
@@ -238,40 +292,12 @@ local function junkTicker(H, gq)
             end
         end
     end, 500);
-    settle(H, 8);
-    ticker:Cancel();
-    H.assertEq(callsFor(H, "greyShirt"), 3, "bought back 3 times, then given up");
-    H.assertEq(H.countItem("greyShirt"), 0, "the junk seller won");
-    H.assertEq(H.countItem("junk"), 0, "junk sold");
-    H.assertEq(chatCount(H, "keeps selling [Frayed Shirt] (saved in sets Default, Tank)"), 1, "one chat hint");
-    H.assertFalse(dialogShown(), "no question left for an item that is gone");
     settle(H, 3);
-    H.assertEq(callsFor(H, "greyShirt"), 3, "no further buy-back at this merchant");
-
-    -- a new visit starts a new count
-    H.closeMerchant();
-    H.advance(0.2);
-    H.openMerchant();
-    H.advance(0.2);
-    H.assertEq(callsFor(H, "greyShirt"), 3, "an old sale is not bought back at the next merchant");
-end
-
-local function sellAllJunk(H, gq)
-    H.advance(1);
-    gq:SaveSet("Tank", false);
-    H.playerEquip("shirt", 4);
-    H.advance(0.5);
-    H.openMerchant();
-    H.advance(0.2);
-    H.sellAllJunk();
-    settle(H);
-    H.assertInBags("greyShirt", 1, "Sell All Junk undone for the set item");
-    H.assertEq(H.countItem("junk"), 0, "the rest of the junk sold");
-    assertAsked(H, "Frayed Shirt", "sets Default, Tank", "Sell All Junk");
-    answer(true);
-    settle(H, 2);
-    H.assertEq(H.countItem("greyShirt"), 0, "sold after Yes");
-    H.assertEq(callsFor(H, "greyShirt"), 1);
+    ticker:Cancel();
+    H.assertEq(H.countItem("greyShirt"), 0, "the junk ticker sold the new copy");
+    H.assertEq(#H.buybackCalls, 0, "still no buy-back");
+    H.assertFalse(dialogShown(), "still no question");
+    H.assertEq(chatCount(H, "Frayed Shirt"), 0, "no chat line about it");
 end
 
 local function greySetup(H)
@@ -527,6 +553,66 @@ local function skinned(H, gq)
     H.assertEq(#H.suiteCallsFor(GqSellGuardDialog), 0, "the shell itself is not handed to the skin");
 end
 
+-- A Yes is never undone: a buy-back the server refused is not tried again once the player said Yes, neither at this
+-- merchant nor at the next one (also when the merchant is closed right after the Yes)
+local function yesAfterFailedBuyback(H, gq)
+    prepare(H, gq);
+    H.failNextBuyback = true;
+    H.sellBagItem(H.bagSlotOf("headA"));
+    H.assertTrue(H.waitFor(function()
+        return #H.uiErrors > 0;
+    end, 3), "the server refuses the buy-back");
+    assertAsked(H, "Helm of the Bastion", "sets Default, Tank", "refused buy-back");
+    answer(true);
+    settle(H, 3);
+    H.assertEq(H.countItem("headA"), 0, "stays sold");
+    H.assertEq(#H.buybackCalls, 1, "not tried again after Yes");
+
+    H.failNextBuyback = true;
+    H.sellBagItem(H.bagSlotOf("chestA"));
+    H.assertTrue(H.waitFor(function()
+        return #H.uiErrors > 1;
+    end, 3), "the server refuses the second buy-back");
+    assertAsked(H, "Bastion Breastplate", "sets Default, Tank", "refused buy-back, then closed");
+    answer(true);
+    H.closeMerchant();
+    H.advance(0.2);
+    settle(H, 2);
+    H.openMerchant();
+    settle(H, 3);
+    H.assertEq(H.countItem("headA"), 0, "helm still sold");
+    H.assertEq(H.countItem("chestA"), 0, "chest still sold");
+    H.assertEq(#H.buybackCalls, 2, "nothing bought back at the next merchant");
+    H.assertFalse(dialogShown(), "no question");
+end
+
+-- An item kept for the next merchant (sold in combat, the merchant closed before combat ended) is not bought back
+-- once it is no longer needed there: taken out of its sets, or another copy obtained
+local function waitingNoLongerNeeded(change)
+    return function(H, gq)
+        prepare(H, gq);
+        H.setCombat(true);
+        H.sellBagItem(H.bagSlotOf("headA"));
+        settle(H);
+        H.closeMerchant();
+        H.advance(0.2);
+        H.assertEq(chatCount(H, "is still in the merchant's buyback list"), 1, "kept for the next merchant");
+        H.setCombat(false);
+        settle(H);
+        if change == "sets" then
+            gq:RemoveSet(DEFAULT);
+            gq:RemoveSet("Tank");
+        else
+            H.give("headA");
+        end
+        H.openMerchant();
+        settle(H, 3);
+        H.assertEq(#H.buybackCalls, 0, "not bought back");
+        H.assertEq(H.countItem("headA"), change == "sets" and 0 or 1, "only the copies the player has");
+        H.assertFalse(dialogShown(), "no question");
+    end;
+end
+
 return {
     variants = {
         {name = "right-click, No keeps, Yes sells once", run = rightClickConfirm},
@@ -535,8 +621,8 @@ return {
         {name = "add-on burst, buyback list before bags", run = burst, setup = function(H)
             H.buybackBeforeBags = true;
         end},
-        {name = "junk-selling ticker capped", run = junkTicker, setup = greySetup},
-        {name = "Sell All Junk", run = sellAllJunk, setup = greySetup},
+        {name = "an add-on that keeps selling is given up", run = repeatingSeller},
+        {name = "grey items are left to junk sellers", run = greyLeftToJunkSellers, setup = greySetup},
         {name = "spare copy and full buyback list", run = spareAndFullList, setup = ringSetup},
         {name = "bags full and a failed buy-back", run = bagsFull},
         {name = "two identical copies, Yes before the buy-back lands", run = twinsYesEarly, setup = twinsSetup,
@@ -546,5 +632,8 @@ return {
         {name = "spec swap between the sale and the next scan", run = specSwap},
         {name = "option off", run = optionOff},
         {name = "skinned", run = skinned, suites = {EllesmereUI = {}}},
+        {name = "a Yes stops the retry of a refused buy-back", run = yesAfterFailedBuyback},
+        {name = "kept for the next merchant, then taken out of the sets", run = waitingNoLongerNeeded("sets")},
+        {name = "kept for the next merchant, then another copy obtained", run = waitingNoLongerNeeded("copy")},
     },
 };

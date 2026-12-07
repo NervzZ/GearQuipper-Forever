@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.2
+
+- Grey items saved in a set (old leveling gear) are no longer protected at vendors. Junk sellers such as EllesmereUI's automatic junk selling sold them at every vendor visit, and GearQuipper bought them back each time
+- When GearQuipper buys an item back it now says so: "GearQuipper bought back [item]: this item is saved in set X. Sell it anyway?". The question before a sale stays "Are you sure you want to sell [item]?"
+- A Yes is final and counts for one copy: an item you agreed to sell is not bought back afterwards and you are not asked a second time, also with a full buyback list at the vendor (common while leveling), when you answered in combat and sold it yourself before combat ended, or when a buy-back had failed or you closed the vendor right after. With two identical copies (two rings), one Yes never sells both, also when you answer Yes twice in combat
+- An item waiting to be bought back at the next vendor (sold in combat) is not bought back once your sets no longer need it: taken out of its set, or you have another copy
+
 ## 1.2.1
 
 - Each character has its own sets again. WoW Forever gives characters a first name and a surname, and GearQuipper told characters apart by the first name only, so every character with the same first name shared the same sets, event bindings and current set. Sets are now saved under the full name
