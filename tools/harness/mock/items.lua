@@ -46,7 +46,8 @@ local nextAutoId = 90001;
 
 -- Defines an item. def: key, name, equipLoc ("" = not equippable), quality, plus optional
 -- id, icon, stack, family (bag family bits it belongs to: 1 arrows, 256 keys), bagSize/bagFamily (for bags),
--- unique (unique-equipped), reagent (fits the reagent bag).
+-- unique (unique-equipped), reagent (fits the reagent bag), sellPrice (copper; 0 = no sell price: hasNoValue, the
+-- merchant refuses it).
 function H.defineItem(def)
     def.id = def.id or nextAutoId;
     nextAutoId = math.max(nextAutoId, def.id) + 1;

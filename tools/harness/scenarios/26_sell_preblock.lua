@@ -4,8 +4,10 @@
 -- copy once and the buy-back watcher leaves it sold; the item never reaches the buyback list without a Yes, gold is
 -- untouched until then. A left-click or a drag moves the item as usual (a drop onto a guarded slot too); dropped onto
 -- the merchant it is sold and the sell guard's buy-back + question catch it. A modified click links it and never
--- sells; hovering shows the item's tooltip with other add-ons' lines. A spare copy, an item in no set and a
--- refundable item get no GQ button and behave as without GQ; when a copy is sold the last ones get one. The buttons go
+-- sells; hovering shows the item's tooltip with other add-ons' lines. A spare copy and an item in no set get no GQ
+-- button and behave as without GQ; when a copy is sold the last ones get one. A refundable set item (Blizzard's refund
+-- popup comes first) and one without a sell price (the merchant refuses it) are marked, but GQ's button lets every
+-- click through to the slot; it asks again once the refund timer is over. The buttons go
 -- with the merchant and with the option, follow an item to another slot and to another (recycled) slot button (at
 -- once, also after EllesmereUIBags' redraw 0.1 s after the bag events), a stale one swallows one click and goes; they
 -- are never made in combat (the buy-back stays the fallback) and keep asking in combat (Yes waits for its end). A Yes
@@ -15,7 +17,13 @@
 -- 0.45-0.55) over the item's icon and a small red cross (atlas common-icon-redx, 12-14 px) in the icon's top-right
 -- corner, both drawn on GQ's button above the slot and a bag add-on's text overlay, under the hover highlight; the
 -- slot's own icon keeps its look. On an EllesmereUIBags list row the marks sit on the row's icon, on the whole row
--- while the icon column is hidden. No slot without a GQ button shows a mark (assertOverlaysMatch checks every slot).
+-- while the icon column is hidden. No slot without a protected set item shows a mark (assertOverlaysMatch checks every
+-- slot).
+-- At a mailbox the same items are marked, but nothing asks: every click and the hover reach the slot. The marks follow
+-- the items (an item taken from a letter is marked from the frame the bag paints it), go with the mailbox and with the
+-- option; walking from a mailbox to a merchant (and back) in one frame turns the asking on (and off) at once. A stale
+-- GQ button over an item that turned refundable swallows one click and asks nothing (its Yes would skip Blizzard's
+-- refund popup).
 
 local function settle(H, seconds)
     H.advance((seconds or 1) + 3 * H.latency);
@@ -189,13 +197,27 @@ local function assertOpen(H, bag, slot, msg)
     H.assertFalse(overlayAt(H, bag, slot), msg .. ": no GQ button over bag " .. bag .. " slot " .. slot);
 end
 
+-- the item is marked, but the clicks reach the slot (GQ's button lets the mouse through)
+local function assertMarkedOnly(H, button, msg)
+    H.assertEq(H.frameAtBagSlot(button:GetBagID(), button:GetID()), button, msg .. ": the slot takes the clicks");
+    local washes = visibleMarks(H, button);
+    H.assertTrue(washes[1], msg .. ": marked");
+    if washes[1] then
+        local frame = washes[1]:GetParent();
+        H.assertTrue(frame ~= button and frame:GetParent() == button, msg .. ": on GQ's frame over the slot");
+        assertMarked(H, button, frame, msg);
+    end
+end
+
 -- after prepare: set A's pieces in the bags are single copies saved in Default and Tank
 local GUARDED = {headA = true, chestA = true, legsA = true, feetA = true, handsA = true, backA = true, ringA = true,
     trinketA = true, sword = true, shield = true};
 
--- every visible slot: GQ's button and its marks on top exactly when it holds a guarded item
-local function assertOverlaysMatch(H, msg, guarded)
+-- every visible slot: marked exactly when it holds a guarded or a marked item; GQ's button on top (taking the clicks)
+-- exactly when it holds a guarded one
+local function assertOverlaysMatch(H, msg, guarded, marked)
     guarded = guarded or GUARDED;
+    marked = marked or {};
     local checked = 0;
     for _, button in ipairs(H.allSlotButtons()) do
         if H.isVisible(button) then
@@ -207,6 +229,8 @@ local function assertOverlaysMatch(H, msg, guarded)
             H.assertEq(hit ~= button, isGuarded, where .. ": GQ's button over it");
             if isGuarded then
                 assertMarked(H, button, hit, where);
+            elseif inst ~= nil and marked[inst.key] then
+                assertMarkedOnly(H, button, where);
             else
                 assertUnmarked(H, button, where);
             end
@@ -435,11 +459,18 @@ local function spares(H, gq)
     H.assertInBags("twinRing", 2, "kept");
     H.assertEq(buybackCount(H, "twinRing"), 1, "only the spare in the buyback list");
 
-    -- a refundable copy: Blizzard's refund popup comes first, and the refund guard watches it
+    -- a refundable copy: marked, but Blizzard's refund popup comes first (the refund guard watches it). GQ's button
+    -- from before (no look since) swallows that one click: GQ's Yes would sell it past the refund popup.
     local first = H.bags[bag].slots[slot];
     first.refundable = true;
+    local stale = overlayAt(H, bag, slot);
+    H.assertTrue(stale, "GQ's button still over the copy");
+    H.assertEq(H.clickBagSlot(bag, slot, "RightButton"), stale, "the stale button takes that click");
+    H.assertFalse(dialogShown(), "GQ does not ask about a refundable copy");
+    H.assertFalse(H.blizzPopup("CONFIRM_REFUND_TOKEN_ITEM"), "no refund popup from that click");
+    assertMarkedOnly(H, H.bagSlotButton(bag, slot), "refundable");
     gq:RefreshSellBlock();
-    assertOpen(H, bag, slot, "refundable");
+    assertMarkedOnly(H, H.bagSlotButton(bag, slot), "refundable, next look");
     H.clickBagSlot(bag, slot, "RightButton");
     H.advance(0.1);
     local popup = H.blizzPopup("CONFIRM_REFUND_TOKEN_ITEM");
@@ -466,6 +497,17 @@ local function spares(H, gq)
     H.assertEq(H.sold[#H.sold], second, "that copy sold");
     H.assertEq(H.bags[bag].slots[slot], first, "the refundable copy kept");
     H.assertEq(#H.buybackCalls, 0, "not bought back");
+    assertMarkedOnly(H, H.bagSlotButton(bag, slot), "the last copy, refundable");
+
+    -- the refund timer is over: GQ's button takes the right-click again
+    first.refundable = nil;
+    gq:RefreshSellBlock();
+    local overlay = assertGuarded(H, "twinRing", "refund over");
+    H.assertEq(H.clickBagSlot(bag, slot, "RightButton"), overlay, "GQ's button takes the right-click");
+    assertAsked(H, "Signet of Twins", "sets Default, Tank", "refund over");
+    answer(false);
+    settle(H);
+    H.assertEq(H.bags[bag].slots[slot], first, "kept");
     H.assertSlotButtonsUntouched();
 end
 
@@ -793,6 +835,170 @@ local function greySetup(H)
     H.give("shirt");
 end
 
+-- Tank (with the tabard without a sell price) and DPS, like prepare; the merchant or mailbox is opened by the caller
+local function noValueSets(H, gq)
+    H.advance(1);
+    gq:SaveSet("Tank", false);
+    H.wearSetBPieces();
+    H.playerEquip("tabard", 19);
+    gq:SaveSet("DPS", false);
+    H.advance(0.5);
+end
+
+local function noValueSetup(H)
+    H.defineItem({key = "questTabard", name = "Tabard of the Quest", equipLoc = "INVTYPE_TABARD", quality = 1,
+        sellPrice = 0});
+    H.equip("questTabard", 19);
+    H.give("tabard");
+end
+
+-- A set item without a sell price is marked as the others, but the right-click reaches the slot: the merchant refuses
+-- the item, GQ asks nothing
+local function noValueSetItem(H, gq)
+    noValueSets(H, gq);
+    H.openMerchant();
+    H.openBags("combined");
+    H.advance(0.2);
+    local marked = {questTabard = true};
+    assertOverlaysMatch(H, "merchant open", nil, marked);
+    local bag, slot = H.bagSlotOf("questTabard");
+    local button = H.bagSlotButton(bag, slot);
+    H.assertEq(H.clickBagSlot(bag, slot, "RightButton"), button, "the slot takes the right-click");
+    settle(H);
+    H.assertInBags("questTabard", 1, "the merchant refuses it");
+    H.assertEq(#H.sold, 0, "nothing sold");
+    H.assertFalse(dialogShown(), "no question");
+    H.assertEq(#H.buybackCalls, 0, "nothing bought back");
+    H.assertEq(H.hoverBagSlot(bag, slot), button, "the slot takes the hover");
+    H.leaveBagSlot();
+    assertOverlaysMatch(H, "after the right-click", nil, marked);
+    H.closeMerchant();
+    H.advance(0.2);
+    assertOverlaysMatch(H, "merchant closed", {}, {});
+    H.assertSlotButtonsUntouched();
+end
+
+local function freeBagSlot(H)
+    for _, bag in ipairs(H.GENERIC_BAG_IDS) do
+        for slot = 1, H.bags[bag].size do
+            if not H.bags[bag].slots[slot] then
+                return bag, slot;
+            end
+        end
+    end
+    H.fail("no free bag slot");
+end
+
+local function mailbox(kind)
+    return function(H, gq)
+        noValueSets(H, gq);
+        H.openMailbox();
+        H.openBags(kind);
+        H.advance(0.2);
+        local marked = {questTabard = true};
+        for key in pairs(GUARDED) do
+            marked[key] = true;
+        end
+        assertOverlaysMatch(H, "mailbox open", {}, marked);
+
+        -- the slot takes the hover and the clicks: the helm is picked up and put down elsewhere, its marks follow it
+        local bag, slot = H.bagSlotOf("headA");
+        local helm = H.bags[bag].slots[slot];
+        H.assertEq(H.hoverBagSlot(bag, slot), H.bagSlotButton(bag, slot), "the slot takes the hover");
+        H.leaveBagSlot();
+        H.assertEq(H.clickBagSlot(bag, slot, "LeftButton"), H.bagSlotButton(bag, slot), "the slot takes the left-click");
+        H.assertEq(H.cursorItem(), helm, "the helm is on the cursor");
+        local fbag, fslot = freeBagSlot(H);
+        H.clickBagSlot(fbag, fslot, "LeftButton");
+        settle(H);
+        H.assertCursorEmpty();
+        H.assertEq(H.bags[fbag].slots[fslot], helm, "the helm moved");
+        assertOverlaysMatch(H, "the helm moved", {}, marked);
+        H.assertFalse(dialogShown(), "no question at the mailbox");
+
+        -- the bags redrawn: the marks follow at once (Blizzard's pool hands its buttons out again; EllesmereUIBags' list
+        -- without its icon column)
+        if kind == "eui" then
+            H.euiBags.showListIcons(false);
+            H.euiBags.window:RefreshInventory();
+            assertOverlaysMatch(H, "no icon column", {}, marked);
+            H.euiBags.showListIcons(true);
+            H.euiBags.window:RefreshInventory();
+            assertOverlaysMatch(H, "icon column again", {}, marked);
+        else
+            H.closeBags();
+            H.openBags(kind);
+            assertOverlaysMatch(H, "right after reopening the bags", {}, marked);
+        end
+
+        H.closeMailbox();
+        H.advance(0.2);
+        assertOverlaysMatch(H, "mailbox closed", {}, {});
+        H.openMailbox();
+        H.advance(0.2);
+        assertOverlaysMatch(H, "mailbox again", {}, marked);
+
+        -- from the mailbox to a merchant in one frame: the buttons ask at once; Yes sells the helm
+        H.closeMailbox();
+        H.openMerchant();
+        assertOverlaysMatch(H, "merchant right after the mailbox", nil, {questTabard = true});
+        H.advance(0.6);
+        assertOverlaysMatch(H, "merchant after the mailbox", nil, {questTabard = true});
+        local hbag, hslot = H.bagSlotOf("headA");
+        H.clickBagSlot(hbag, hslot, "RightButton");
+        assertAsked(H, "Helm of the Bastion", "sets Default, Tank", "merchant after the mailbox");
+        answer(true);
+        settle(H, 2);
+        H.assertEq(H.countItem("headA"), 0, "the helm sold after Yes");
+
+        -- and back to the mailbox in one frame: nothing asks
+        H.closeMerchant();
+        H.openMailbox();
+        local withoutHelm = {};
+        for key in pairs(marked) do
+            withoutHelm[key] = key ~= "headA" or nil;
+        end
+        assertOverlaysMatch(H, "mailbox right after the merchant", {}, withoutHelm);
+        H.advance(0.6);
+        assertOverlaysMatch(H, "mailbox after the merchant", {}, withoutHelm);
+
+        -- the helm comes back in a letter: marked from the frame Blizzard's bag paints it (EllesmereUIBags redraws
+        -- 0.1 s later)
+        H.give("headA");
+        H.advance(0);
+        if kind ~= "eui" then
+            local nbag, nslot = H.bagSlotOf("headA");
+            assertMarkedOnly(H, H.bagSlotButton(nbag, nslot), "the helm from a letter, in that frame");
+        end
+        settle(H);
+        assertOverlaysMatch(H, "the helm from a letter", {}, marked);
+
+        -- option off: the marks go at once; on again: back
+        local box = optionBox(H, "Protect set items from selling");
+        box:Click("LeftButton");
+        assertOverlaysMatch(H, "option off", {}, {});
+        H.advance(0.6);
+        assertOverlaysMatch(H, "option still off", {}, {});
+        box:Click("LeftButton");
+        assertOverlaysMatch(H, "option on again", {}, marked);
+
+        H.closeMailbox();
+        H.advance(0.6);
+        assertOverlaysMatch(H, "closed", {}, {});
+        H.assertEq(#H.sold, 1, "only the helm sold, after Yes");
+        H.assertEq(#H.buybackCalls, 0, "nothing bought back");
+        H.assertSlotButtonsUntouched();
+    end;
+end
+
+local function euiNoValueSetup(view)
+    local eui = euiSetup(view);
+    return function(H)
+        eui(H);
+        noValueSetup(H);
+    end;
+end
+
 -- A full buyback list (leveling: junk sold all the time). Assumed client behaviour: a sale into a full list shows the
 -- new entry first for one frame, then last, so GQ reads the same sale twice. A sale the player confirmed stays
 -- confirmed: neither read buys it back, and no second question follows. An item sold by accident still is.
@@ -926,6 +1132,10 @@ return {
         {name = "Yes in combat, then sold by hand, merchant closed before combat ends", run = yesInCombatSoldByHand(true),
             setup = twoTwinsSetup},
         {name = "grey set item: no button, sold", run = greySetItem, setup = greySetup},
+        {name = "set item without a sell price: marked, the slot takes the clicks", run = noValueSetItem,
+            setup = noValueSetup},
+        {name = "mailbox: marks only, Blizzard's combined bags", run = mailbox("combined"), setup = noValueSetup},
+        {name = "mailbox: marks only, EllesmereUIBags list", run = mailbox("eui"), setup = euiNoValueSetup("list")},
         {name = "full buyback list, a sale read twice", run = fullListSeenTwice, setup = twelveJunk},
         {name = "full buyback list, two copies, a sale read twice (latency 0.15)", run = fullListTwins,
             setup = twinsAndJunk, latency = 0.15},

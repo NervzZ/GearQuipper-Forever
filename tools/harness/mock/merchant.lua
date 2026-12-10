@@ -18,6 +18,8 @@
 -- Player actions (secure): H.sellBagItem(bag, slot) right-click (a refundable item, inst.refundable, opens
 -- CONFIRM_REFUND_TOKEN_ITEM instead), H.dragToMerchant(bag, slot) (an item with inst.tradeTimer raises
 -- MERCHANT_CONFIRM_TRADE_TIMER_REMOVAL; its popup's Yes calls SellCursorItem), H.sellAllJunk(), H.closeMerchant().
+-- An item without a sell price (def.sellPrice = 0) is refused by every sell path: it stays, nothing is paid.
+-- H.openMailbox() / H.closeMailbox(): MAIL_SHOW / MAIL_CLOSED.
 -- Other add-ons (not secure) sell with C_Container.UseContainerItem(bag, slot) while a merchant is open.
 -- H.bagSlotOf(itemKeyOrInst) -> bag, slot of the first copy in the player's bags.
 --
@@ -793,6 +795,12 @@ local function sell(loc)
             I.unlock(loc);
             return;
         end
+        -- no sell price: the merchant refuses it (the server's error text is not modelled), the item stays
+        if priceOf(inst) == 0 then
+            I.unlock(loc);
+            I.emitChanges();
+            return;
+        end
         local function leaveBag()
             if I.getAt(loc) == inst then
                 I.setAt(loc, nil);
@@ -1003,6 +1011,21 @@ end
 
 function H.closeMerchant()
     asPlayer(CloseMerchant);
+end
+
+-- The mailbox: MAIL_SHOW / MAIL_CLOSED only (Blizzard's MailFrame opens the bags itself: scenarios call H.openBags).
+H.mailbox = {open = false};
+
+function H.openMailbox()
+    H.mailbox.open = true;
+    H.fire("MAIL_SHOW");
+end
+
+function H.closeMailbox()
+    if H.mailbox.open then
+        H.mailbox.open = false;
+        H.fire("MAIL_CLOSED");
+    end
 end
 
 function H.bagSlotOf(itemKeyOrInst)
