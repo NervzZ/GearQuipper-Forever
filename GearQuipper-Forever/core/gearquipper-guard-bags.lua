@@ -12,11 +12,13 @@
 -- buttons. A slot is looked at again as soon as it gets its icon: Blizzard and EllesmereUIBags set it through the
 -- button's own SetItemButtonTexture method, which does not call the global, so both are hooked. EllesmereUIBags redraws
 -- 0.1 s or more after the bag events, and its list paints its own icons: its windows' RefreshInventory is hooked too.
--- The bag events and a light rescan while the merchant is open catch the rest.
+-- The bag events and a light rescan while a merchant or a mailbox is open catch the rest.
 --
--- GQ's button also marks the item as one not to sell: a dark wash over its icon and a small red cross in the icon's
+-- GQ's button also marks the item as one to keep: a dark wash over its icon and a small red cross in the icon's
 -- top-right corner (the corner Blizzard's and EllesmereUIBags' own badges leave free on gear). Both are GQ's textures
--- on GQ's button, so they come and go with it.
+-- on GQ's button, so they come and go with it. Every protected set item is marked, at a merchant and at a mailbox; the
+-- button takes the clicks only where a right-click would sell without a question. Elsewhere (an item without a sell
+-- price, a refundable one: Blizzard's refund popup comes first, a mailbox) the mouse passes through to the slot.
 gearquipper = gearquipper or {};
 local c = gearquipper;
 
@@ -40,6 +42,11 @@ local overlays = setmetatable({}, {__mode = "k"}); -- slot button -> GQ's button
 local shownHooked = setmetatable({}, {__mode = "k"}); -- bag window -> true once its OnShow and redraw are hooked
 local ticker, scheduled;
 local protectedCache, protectedCacheTime;
+local atMerchant, atMailbox = false, false;
+
+local function MarksShown()
+    return c:IsSellGuardActive() or atMailbox and c:IsSellGuardOn();
+end
 
 local function IsSlotButton(frame)
     return type(frame) == "table" and frame.IconBorder ~= nil and (frame.NewItemTexture ~= nil or frame.JunkIcon ~= nil)
@@ -81,19 +88,24 @@ local function ProtectedItems(fresh)
     return protectedCache;
 end
 
--- bagId, slotId when a right-click on the slot must ask before selling
-local function GuardedSlot(button, protectedItems)
+-- bagId, slotId when the slot holds a protected set item (it gets the marks)
+local function MarkedSlot(button, protectedItems)
     local bagId, slotId = SlotOf(button);
     local link = bagId and c:GetContainerItemLink(bagId, slotId);
     if not link or not protectedItems[c:GetItemString(link)] then
         return nil;
     end
+    return bagId, slotId;
+end
+
+-- a right-click on the item would sell it without a question: GQ's button takes the click and asks first
+local function AsksBeforeSale(bagId, slotId)
+    if not c:IsSellGuardActive() then
+        return false;
+    end
     local noValue = select(9, c:GetContainerItemInfo(bagId, slotId));
     -- nothing to sell; or Blizzard's refund popup comes first (the delete and refund guard watches that one)
-    if noValue or c:IsRefundableContainerItem(bagId, slotId) then
-        return nil;
-    end
-    return bagId, slotId;
+    return not noValue and not c:IsRefundableContainerItem(bagId, slotId);
 end
 
 local UpdateButton;
@@ -125,7 +137,7 @@ local function OnOverlayClick(overlay, mouseButton)
         PickUp(bagId, slotId);
     elseif mouseButton == "RightButton" then
         -- a button reused for another slot since the last look: nothing happens, the next click reaches the slot
-        if c:IsSellGuardActive() and GuardedSlot(button, ProtectedItems(true)) then
+        if MarkedSlot(button, ProtectedItems(true)) and AsksBeforeSale(bagId, slotId) then
             c:AskBeforeSale(bagId, slotId);
         else
             UpdateButton(button, ProtectedItems(true));
@@ -201,7 +213,7 @@ local function PlaceMarks(overlay, button)
 end
 
 local function OnSlotTexture(button)
-    if not c:IsSellGuardActive() then
+    if not MarksShown() then
         return;
     end
     if seen[button] then
@@ -224,17 +236,22 @@ UpdateButton = function(button, protectedItems)
         end
     end
     local overlay = overlays[button];
-    local guarded = c:IsSellGuardActive() and GuardedSlot(button, protectedItems) ~= nil;
-    if guarded and not overlay and not InCombatLockdown() then
+    local bagId, slotId;
+    if MarksShown() then
+        bagId, slotId = MarkedSlot(button, protectedItems);
+    end
+    local marked = bagId ~= nil;
+    if marked and not overlay and not InCombatLockdown() then
         overlay = CreateOverlay(button);
     end
     if overlay then
-        if guarded then
+        if marked then
             -- bag add-ons move their slots to other levels as their windows rise
             overlay:SetFrameLevel(button:GetFrameLevel() + OVERLAY_LEVELS);
             PlaceMarks(overlay, button);
+            overlay:EnableMouse(AsksBeforeSale(bagId, slotId));
         end
-        overlay:SetShown(guarded);
+        overlay:SetShown(marked);
     end
 end
 
@@ -263,7 +280,7 @@ end
 local Refresh;
 
 local function OnWindowShown()
-    if c:IsSellGuardActive() then
+    if MarksShown() then
         Refresh();
         c:ScheduleSellBlockRefresh(); -- what the window lays out later this frame
     end
@@ -271,13 +288,13 @@ end
 
 -- EllesmereUIBags hands its slot buttons to other slots only here, 0.1 s or more after the bag events GQ looks at
 local function OnWindowRedrawn()
-    if c:IsSellGuardActive() then
+    if MarksShown() then
         Refresh();
     end
 end
 
 Refresh = function()
-    if not c:IsSellGuardActive() then
+    if not MarksShown() then
         HideAll();
         return;
     end
@@ -320,24 +337,36 @@ if SetItemButtonTexture then
 end
 
 local events = CreateFrame("Frame");
-for _, event in ipairs({"MERCHANT_SHOW", "MERCHANT_CLOSED", "BAG_UPDATE_DELAYED", "ITEM_LOCK_CHANGED",
-    "PLAYER_REGEN_ENABLED"}) do
+for _, event in ipairs({"MERCHANT_SHOW", "MERCHANT_CLOSED", "MAIL_SHOW", "MAIL_CLOSED", "BAG_UPDATE_DELAYED",
+    "ITEM_LOCK_CHANGED", "PLAYER_REGEN_ENABLED"}) do
     events:RegisterEvent(event);
 end
 events:SetScript("OnEvent", function(_, event)
-    if event == "MERCHANT_SHOW" then
+    if event == "MERCHANT_SHOW" or event == "MAIL_SHOW" then
+        if event == "MERCHANT_SHOW" then
+            atMerchant = true;
+        else
+            atMailbox = true;
+        end
         if not ticker then
             -- bag add-ons redraw their slots on their own
             ticker = C_Timer.NewTicker(SCAN_INTERVAL, Refresh);
         end
         Refresh();
-    elseif event == "MERCHANT_CLOSED" then
-        if ticker then
+    elseif event == "MERCHANT_CLOSED" or event == "MAIL_CLOSED" then
+        if event == "MERCHANT_CLOSED" then
+            atMerchant = false;
+        else
+            atMailbox = false;
+        end
+        HideAll();
+        if atMerchant or atMailbox then
+            c:ScheduleSellBlockRefresh(); -- the marks of the one still open
+        elseif ticker then
             ticker:Cancel();
             ticker = nil;
         end
-        HideAll();
-    elseif c:IsSellGuardActive() then
+    elseif MarksShown() then
         c:ScheduleSellBlockRefresh();
     end
 end);

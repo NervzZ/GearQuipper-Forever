@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0
+
+- At a vendor, set items that cannot be sold (no sell price) and refundable set items are now greyed out with the red cross too, like the rest of your set items. Clicking them works as without GearQuipper: the vendor refuses an item without a sell price, and the game asks before a refund
+- At a mailbox, the items of your sets are greyed out with the red cross in your bags as well (Blizzard's bags and EllesmereUI's bags), so you see what to keep before you send something. Clicks and dragging work as usual there. The marks follow the "Protect set items from selling" option
+
 ## 1.2.2
 
 - Grey items saved in a set (old leveling gear) are no longer protected at vendors. Junk sellers such as EllesmereUI's automatic junk selling sold them at every vendor visit, and GearQuipper bought them back each time

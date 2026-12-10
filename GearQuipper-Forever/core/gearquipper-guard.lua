@@ -526,13 +526,18 @@ ShowNextAsk = function()
     f:Show();
 end
 
--- for gearquipper-guard-bags.lua
-function c:IsSellGuardActive()
-    return merchantOpen and c.initFinished and SellGuardEnabled() and true or false;
+-- for gearquipper-guard-bags.lua: the option is on (and GQ's data loaded)
+function c:IsSellGuardOn()
+    return c.initFinished and SellGuardEnabled() and true or false;
 end
 
--- Item strings (as keys) of the set items whose next sale the guard stops: the player carries (worn and in the bags,
--- locked copies too) no more copies than one set needs.
+-- the option is on and a merchant is open
+function c:IsSellGuardActive()
+    return merchantOpen and c:IsSellGuardOn();
+end
+
+-- Item strings (as keys) of the set items whose next sale the guard stops (and the bags mark): the player carries
+-- (worn and in the bags, locked copies too) no more copies than one set needs.
 function c:GetSellProtectedItems()
     local protected, needed = {}, {};
     for _, setName in ipairs(c:LoadSetNames()) do

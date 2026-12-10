@@ -591,7 +591,7 @@ local function containerInfo(bagId, slot)
     local def = inst.item;
     return {iconFileID = def.icon, stackCount = inst.count, isLocked = isLocked(bagLoc(bagId, slot)),
         quality = def.quality, isReadable = false, hasLoot = false, hyperlink = H.itemLink(inst), isFiltered = false,
-        hasNoValue = false, itemID = def.id, isBound = true, itemName = def.name};
+        hasNoValue = def.sellPrice == 0, itemID = def.id, isBound = true, itemName = def.name};
 end
 
 local function useContainerItem(bagId, slot)
