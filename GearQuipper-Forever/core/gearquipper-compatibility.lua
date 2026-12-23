@@ -427,6 +427,71 @@ function c:GetNumSpecGroups()
 end
 
 ---------------------------------------------------------------------------
+-- instances
+---------------------------------------------------------------------------
+-- "party" (dungeon), "raid", "pvp" (battleground), ... or "none" outside; nil when unknown.
+function c:GetInstanceType()
+    return c:SafeCall(function()
+        return (select(2, IsInInstance()));
+    end);
+end
+
+---------------------------------------------------------------------------
+-- professions
+---------------------------------------------------------------------------
+-- Skill line id of the profession in the open profession window; false for someone else's (a linked or guild
+-- profession), nil when not known (yet).
+function c:GetOpenProfession()
+    local api = C_TradeSkillUI;
+    if not api then
+        return nil;
+    end
+    if c:ReadState(api.IsTradeSkillLinked) or c:ReadState(api.IsTradeSkillGuild) or
+        c:ReadState(api.IsTradeSkillGuildMember) then
+        return false;
+    end
+    -- as Blizzard's Professions.GetEffectiveSkillLineID: 0 while there is none
+    local function ReadSkillLine(fn, field)
+        return c:SafeCall(function()
+            local skillLineId = fn()[field];
+            return type(skillLineId) == "number" and skillLineId ~= 0 and skillLineId or nil;
+        end);
+    end
+    return ReadSkillLine(api.GetChildProfessionInfo, "parentProfessionID") or
+               ReadSkillLine(api.GetBaseProfessionInfo, "professionID") or
+               ReadSkillLine(api.GetChildProfessionInfo, "professionID");
+end
+
+local function CollectCraftingProfessions(...)
+    local professions = {};
+    for i = 1, select("#", ...) do
+        local index = select(i, ...);
+        local ok, name, _, _, _, _, spellOffset, skillLineId = pcall(GetProfessionInfo, index);
+        if index and ok and name and skillLineId and not issecretvalue(name) and not issecretvalue(skillLineId) then
+            -- gathering professions have no window (Blizzard's profession tabs ask the same way)
+            local spell = c:SafeCall(C_SpellBook.GetSpellBookItemInfo, (spellOffset or 0) + 1,
+                Enum.SpellBookSpellBank.Player);
+            local spellId = spell and spell.spellID;
+            if spellId and c:ReadState(C_TradeSkillUI.CanTradeSkillShowCraftingUI, spellId) ~= false then
+                table.insert(professions, {
+                    name = name,
+                    skillLineId = skillLineId
+                });
+            end
+        end
+    end
+    return professions;
+end
+
+-- The character's professions that have a window: a list of {name, skillLineId}.
+function c:GetCraftingProfessions()
+    if type(GetProfessions) ~= "function" or type(GetProfessionInfo) ~= "function" or not C_TradeSkillUI then
+        return {};
+    end
+    return CollectCraftingProfessions(GetProfessions());
+end
+
+---------------------------------------------------------------------------
 -- containers
 ---------------------------------------------------------------------------
 c.BACKPACK_CONTAINER = (Enum and Enum.BagIndex and Enum.BagIndex.Backpack) or 0;
@@ -584,6 +649,12 @@ end
 ---------------------------------------------------------------------------
 -- cursor and item GUIDs (delete guard)
 ---------------------------------------------------------------------------
+-- True while a spell waits for the item it is cast on (Disenchant, an enchant, a sharpening stone): picking an item up
+-- then casts the spell on it.
+function c:IsSpellTargetingItem()
+    return c:ReadState(SpellCanTargetItem) == true or c:ReadState(SpellCanTargetItemID) == true;
+end
+
 function c:GetItemLinkByGUID(itemGUID)
     if not itemGUID or not C_Item.GetItemLinkByGUID then
         return nil;

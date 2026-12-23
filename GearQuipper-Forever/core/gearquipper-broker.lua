@@ -45,23 +45,22 @@ function c:InitBroker()
                             self:AddLine(c:GetText("Active event bindings:"));
                             for index, binding in pairs(eventBindings) do
                                 local type = binding[c.FIELD_TYPE];
-                                local environment;
+                                local environment = {};
                                 if binding[c.FIELD_PVE] then
-                                    environment = "( " .. c:FormatTextWithColor("PvE", "00FF00");
+                                    tinsert(environment, c:FormatTextWithColor(c:GetText("PvE"), "00FF00"));
                                 end
                                 if binding[c.FIELD_PVP] then
-                                    if environment then
-                                        environment = environment .. " / " .. c:FormatTextWithColor("PvP", "FF0000") ..
-                                                          " )";
-                                    else
-                                        environment = "( " .. c:FormatTextWithColor("PvP", "FF0000") .. " )";
-                                    end
-                                elseif environment then
-                                    environment = environment .. " )";
+                                    tinsert(environment, c:FormatTextWithColor(c:GetText("PvP"), "FF0000"));
                                 end
+                                if c:HasBattlegroundTick(type) and c:LoadBattlegroundTick(binding) then
+                                    tinsert(environment, c:FormatTextWithColor(c:GetText("BG"), "FF9900"));
+                                end
+                                environment = #environment > 0 and "( " .. table.concat(environment, " / ") .. " )";
                                 local setName = binding[c.FIELD_NAME] or UNKNOWN;
                                 local setText;
                                 if setName == c.KEYWORD_PREVIOUS then
+                                    setText = c:FormatTextWithColor(c:GetText("[Previous set]"), "FFFFFF");
+                                elseif setName == c.KEYWORD_PREVIOUSEQUIPMENT then
                                     setText = c:FormatTextWithColor(c:GetText("[Previous equipment]"), "FFFFFF");
                                 else
                                     setText = SetNameText(setName);

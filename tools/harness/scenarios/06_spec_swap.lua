@@ -38,7 +38,7 @@ return {
         panel.tab("Events");
         H.assertEq(#panel.bindingRows(), 2, "a row per binding");
         H.assertEq(panel.bindingRow(1).Event:GetText(), "On talents change: " .. gq:GetTalentSpecializations()[1]);
-        H.assertEq(panel.bindingRow(1).Info:GetText(), "PvE + PvP");
+        H.assertEq(H.dropdownText(panel.bindingRow(1).SituationPicker), "Everywhere", "PvE, PvP and battlegrounds");
         H.assertEq(H.dropdownText(panel.bindingRow(1).SetPicker), "Tank", "spec 1 picker shows Tank");
         H.assertEq(H.dropdownText(panel.bindingRow(2).SetPicker), "DPS", "spec 2 picker shows DPS");
         H.assertTrue(GqUiFrame_CbEnableEvents:GetChecked(), "events on");

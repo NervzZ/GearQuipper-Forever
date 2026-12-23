@@ -96,7 +96,7 @@ return function(H, gq)
     H.assertEq(bindings[1][gq.FIELD_NAME], "Tank");
     local row = panel.bindingRow(1);
     H.assertEq(row.Event:GetText(), "On entering zone: Elwynn Forest");
-    H.assertEq(row.Info:GetText(), "PvE + PvP");
+    H.assertEq(H.dropdownText(row.SituationPicker), "Everywhere");
     H.assertEq(H.dropdownText(row.SetPicker), "Tank");
 
     -- the same event again: error, Add disabled; Cancel leaves everything as it was
@@ -128,8 +128,9 @@ return function(H, gq)
     H.pickDropdown(setPicker, "DPS");
     GqUiFrameBindingForm_CbPVP:Click("LeftButton");
     H.assertTrue(GqUiFrameBindingForm_BtnAdd:IsEnabled(), "PvE alone is enough");
+    GqUiFrameBindingForm_CbBattleground:Click("LeftButton");
     GqUiFrameBindingForm_CbPVE:Click("LeftButton");
-    H.assertFalse(GqUiFrameBindingForm_BtnAdd:IsEnabled(), "needs PvE or PvP");
+    H.assertFalse(GqUiFrameBindingForm_BtnAdd:IsEnabled(), "needs PvE, PvP or battlegrounds");
     GqUiFrameBindingForm_CbPVE:Click("LeftButton");
     GqUiFrameBindingForm_BtnAdd:Click("LeftButton");
     bindings = gq:LoadEventBindings();
@@ -138,7 +139,7 @@ return function(H, gq)
     H.assertEq(bindings[2][gq.FIELD_SUBTYPE].spellId, 1, "spec group 1");
     row = panel.bindingRow(2);
     H.assertEq(row.Event:GetText(), "On talents change: " .. gq:GetTalentSpecializations()[1]);
-    H.assertEq(row.Info:GetText(), "PvE");
+    H.assertEq(H.dropdownText(row.SituationPicker), "PvE");
     panel.tab("Sets");
     H.assertEq(panel.setRow("DPS").SpecText:GetText(), "1", "spec badge on the bound set");
     H.assertFalse(panel.setRow("Tank").SpecBadge:IsShown());
@@ -212,7 +213,8 @@ return function(H, gq)
     gq:RefreshEventEntries();
     row = panel.bindingRow(3);
     H.assertEq(row.Event:GetText(), "Deprecated event");
-    H.assertFalse(row.SetPicker:IsShown(), "no picker for it");
+    H.assertFalse(row.SetPicker:IsShown() or row.SituationPicker:IsShown(), "no pickers for it");
+    H.assertEq(row.Info:GetText(), "Tank - Replace me!");
     H.assertTrue(row.Delete:IsEnabled(), "but it can be deleted");
     row.Delete:Click("LeftButton");
     H.assertEq(#gq:LoadEventBindings(), 2);

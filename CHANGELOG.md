@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.0
+
+- New events for the Events tab: **on entering / leaving dungeon** and **on entering / leaving raid instance**. Unlike "on joining party" they only count inside the instance, so a party in the open world leaves your gear alone. Releasing your spirit and running back does not count as leaving
+- New events **on opening / closing profession window**, for any profession or one you choose (a set with Cookie's Stirring Rod while cooking, for example). A profession you choose goes before "Any profession". The swap follows the window: disenchanting from an action bar while the window is closed does not trigger it
+- New **in battlegrounds** tick next to PvE and PvP. Inside a battleground only this tick counts, so a swimming set can stay off in Arathi Basin. Your existing bindings work as before: they follow their PvP tick until you change them
+- The ticks of a binding can now be changed right on its row in the Events tab, without deleting the binding
+- "[Previous set]" on an event now goes back to the set you wore before that event's counterpart, also when other events came in between. Before, going swimming inside a battleground made "on leaving battleground" put the swimming set back on, and getting into and out of the water during one fight could leave you in a wrong set
+- A set switch requested while you are dead now happens as soon as you are alive again, instead of after your next cast or fight
+- GearQuipper no longer moves items while a spell such as Disenchant or an enchant waits for you to pick an item. The switch happens right after
+- The data broker tooltip names "[Previous set]" bindings correctly
+
 ## 1.3.0
 
 - At a vendor, set items that cannot be sold (no sell price) and refundable set items are now greyed out with the red cross too, like the rest of your set items. Clicking them works as without GearQuipper: the vendor refuses an item without a sell price, and the game asks before a refund
