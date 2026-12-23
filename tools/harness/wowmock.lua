@@ -80,6 +80,7 @@ H.include("mock/merchant.lua");
 H.include("mock/gamepad.lua");
 H.include("mock/bags.lua");
 H.include("mock/actionbars.lua");
+H.include("mock/professions.lua");
 H.include("mock/suites.lua");
 H.include("mock/assert.lua");
 

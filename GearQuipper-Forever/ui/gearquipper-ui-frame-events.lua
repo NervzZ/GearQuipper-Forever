@@ -12,11 +12,15 @@ local controlsEnabled = false; -- last c:ToggleEvents value
 local function HasEventSubType(value)
     return value == c.EVENT_ZONE_ENTER or value == c.EVENT_ZONE_LEAVE or value == c.EVENT_SHAPESHIFT_IN or value ==
                c.EVENT_SHAPESHIFT_OUT or value == c.EVENT_AURA_CHANGED or value == c.EVENT_STANCE_CHANGED or value ==
-               c.EVENT_TALENTS_CHANGED
+               c.EVENT_TALENTS_CHANGED or value == c.EVENT_PROFESSION_OPEN or value == c.EVENT_PROFESSION_CLOSE
 end
 
 local function IsZoneEvent(value)
     return value == c.EVENT_ZONE_ENTER or value == c.EVENT_ZONE_LEAVE;
+end
+
+local function IsProfessionEvent(value)
+    return value == c.EVENT_PROFESSION_OPEN or value == c.EVENT_PROFESSION_CLOSE;
 end
 
 local function GetSetDisplayName(setName)
@@ -42,6 +46,47 @@ local function AddSetRadios(root, isSelected, setSelected)
     end
 end
 
+-- a row's PvE / PvP / battleground ticks
+local function AddSituationCheckboxes(root, binding, onChanged)
+    local function IsSelected(field)
+        if field == c.FIELD_BATTLEGROUND then
+            return c:LoadBattlegroundTick(binding);
+        end
+        return binding[field] and true or false;
+    end
+    local function ToggleSelected(field)
+        -- a binding from before the battleground tick: from now on the tick no longer follows the PvP one
+        binding[c.FIELD_BATTLEGROUND] = c:LoadBattlegroundTick(binding);
+        binding[field] = not IsSelected(field);
+        onChanged();
+    end
+    root:CreateCheckbox(c:GetText("in PvE situations"), IsSelected, ToggleSelected, c.FIELD_PVE);
+    root:CreateCheckbox(c:GetText("in PvP situations"), IsSelected, ToggleSelected, c.FIELD_PVP);
+    if c:HasBattlegroundTick(binding[c.FIELD_TYPE]) then
+        root:CreateCheckbox(c:GetText("in battlegrounds"), IsSelected, ToggleSelected, c.FIELD_BATTLEGROUND);
+    end
+end
+
+-- "PvE + PvP" (all three would not fit into the row)
+local function GetSituationText(binding)
+    local situations = {};
+    if binding[c.FIELD_PVE] then
+        table.insert(situations, c:GetText("PvE"));
+    end
+    if binding[c.FIELD_PVP] then
+        table.insert(situations, c:GetText("PvP"));
+    end
+    if c:HasBattlegroundTick(binding[c.FIELD_TYPE]) and c:LoadBattlegroundTick(binding) then
+        table.insert(situations, c:GetText("BG"));
+    end
+    if #situations == 0 then
+        return c:GetText("Never");
+    elseif #situations == (c:HasBattlegroundTick(binding[c.FIELD_TYPE]) and 3 or 2) then
+        return c:GetText("Everywhere");
+    end
+    return table.concat(situations, " + ");
+end
+
 function c:BindEvent(bindingValues)
     if bindingValues[c.FIELD_TYPE] and bindingValues[c.FIELD_NAME] then
         if not HasEventSubType(bindingValues[c.FIELD_TYPE]) or bindingValues[c.FIELD_SUBTYPE] then
@@ -57,6 +102,7 @@ end
 
 local function ApplyBindingRowState(row)
     row.SetPicker:SetEnabled(controlsEnabled);
+    row.SituationPicker:SetEnabled(controlsEnabled);
     row.Delete:SetEnabled(controlsEnabled);
 end
 
@@ -92,7 +138,7 @@ local function BuildBindingRow(row)
         GameTooltip:Hide();
     end);
 
-    -- line 1: the event across the row; line 2: PvE / PvP and the set picker
+    -- line 1: the event across the row; line 2: when it counts (PvE / PvP / BG) and the set picker
     row.Event = row:CreateFontString(nil, "ARTWORK", "GameFontNormalLeft");
     row.Event:SetPoint("TOPLEFT", 8, -7);
     row.Event:SetPoint("RIGHT", row.Delete, "LEFT", -4, 0);
@@ -102,9 +148,14 @@ local function BuildBindingRow(row)
     row.SetPicker:SetWidth(140);
     row.SetPicker:SetPoint("BOTTOMRIGHT", -8, 4);
 
+    row.SituationPicker = CreateFrame("DropdownButton", nil, row, "WowStyle1DropdownTemplate");
+    row.SituationPicker:SetPoint("BOTTOMLEFT", 8, 4);
+    row.SituationPicker:SetPoint("BOTTOMRIGHT", row.SetPicker, "BOTTOMLEFT", -6, 0);
+
+    -- an event this version does not know
     row.Info = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmallLeft");
     row.Info:SetPoint("BOTTOMLEFT", 8, 11);
-    row.Info:SetPoint("BOTTOMRIGHT", row.SetPicker, "BOTTOMLEFT", -6, 7);
+    row.Info:SetPoint("BOTTOMRIGHT", -8, 11);
     row.Info:SetWordWrap(false);
 end
 
@@ -116,6 +167,7 @@ local function InitBindingRow(row, data)
     c:Skin("font", row.Event);
     c:Skin("font", row.Info);
     c:Skin("dropdown", row.SetPicker);
+    c:Skin("dropdown", row.SituationPicker);
     c:Skin("close", row.Delete);
     row.Separator:SetShown(c:GetSkinBackend() == nil);
 
@@ -125,19 +177,22 @@ local function InitBindingRow(row, data)
         local text = Capitalize(eventName);
         local subType = binding[c.FIELD_SUBTYPE];
         if type(subType) == "table" and subType["name"] then
-            -- zone, form, aura, stance, talent specialization
+            -- zone, form, aura, stance, talent specialization, profession
             text = text .. ": " .. subType["name"];
         end
         row.Event:SetText(text);
 
-        local infos = {};
-        if binding[c.FIELD_PVE] then
-            table.insert(infos, c:GetText("PvE"));
-        end
-        if binding[c.FIELD_PVP] then
-            table.insert(infos, c:GetText("PvP"));
-        end
-        row.Info:SetText(table.concat(infos, " + "));
+        row.Info:SetText();
+        row.SituationPicker:Show();
+        row.SituationPicker:SetSelectionText(function()
+            return GetSituationText(binding);
+        end);
+        row.SituationPicker:SetupMenu(function(dropdown, root)
+            AddSituationCheckboxes(root, binding, function()
+                c:SaveEventBinding(binding, index);
+            end);
+        end);
+        row.SituationPicker:GenerateMenu();
 
         row.SetPicker:Show();
         row.SetPicker:SetDefaultText(GetSetDisplayName(binding[c.FIELD_NAME]));
@@ -154,6 +209,7 @@ local function InitBindingRow(row, data)
     else
         row.Event:SetText(c:GetText("Deprecated event"));
         row.Info:SetText(tostring(binding[c.FIELD_NAME] or "") .. " - " .. c:GetText("Replace me!"));
+        row.SituationPicker:Hide();
         row.SetPicker:Hide();
     end
 
@@ -177,7 +233,9 @@ local function CheckValues()
             return false;
         end
 
-        if (formValues[c.FIELD_PVE] or formValues[c.FIELD_PVP]) and formValues[c.FIELD_NAME] and
+        local situation = formValues[c.FIELD_PVE] or formValues[c.FIELD_PVP] or
+                              (c:HasBattlegroundTick(formValues[c.FIELD_TYPE]) and formValues[c.FIELD_BATTLEGROUND]);
+        if situation and formValues[c.FIELD_NAME] and
             formValues[c.FIELD_TYPE] and (not HasEventSubType(formValues[c.FIELD_TYPE]) or formValues[c.FIELD_SUBTYPE]) then
             return true;
         end
@@ -201,7 +259,9 @@ local function LayoutForm()
     end
     form.CbPvE:SetPoint("TOPLEFT", form, "TOPLEFT", FORM_PICKER_X - 6, y);
     form.CbPvP:SetPoint("TOPLEFT", form.CbPvE, "BOTTOMLEFT", 0, 2);
-    form.Warning:SetPoint("TOPLEFT", form.CbPvP, "BOTTOMLEFT", FORM_LABEL_X - FORM_PICKER_X + 6, -10);
+    form.CbBattleground:SetPoint("TOPLEFT", form.CbPvP, "BOTTOMLEFT", 0, 2);
+    form.CbBattleground:SetShown(c:HasBattlegroundTick(formValues[c.FIELD_TYPE]));
+    form.Warning:SetPoint("TOPLEFT", form.CbBattleground, "BOTTOMLEFT", FORM_LABEL_X - FORM_PICKER_X + 6, -10);
 end
 
 local function SetPickerRowShown(pickerRow, shown)
@@ -218,6 +278,8 @@ local function DetailPromptFor(eventType)
         return c:GetText("< choose form >");
     elseif eventType == c.EVENT_TALENTS_CHANGED then
         return c:GetText("< choose talents >");
+    elseif IsProfessionEvent(eventType) then
+        return c:GetText("< choose profession >");
     end
     return c:GetText("< choose zone >");
 end
@@ -356,6 +418,10 @@ local function BuildForm(f)
         elseif eventType == c.EVENT_SHAPESHIFT_IN or eventType == c.EVENT_SHAPESHIFT_OUT then
             -- druid shapeshift
             AddSpellRadios(root, c:GetDruidFormsSorted(), c:GetDruidForms(), isSelected, OnDetailSelected);
+        elseif IsProfessionEvent(eventType) then
+            for _, profession in ipairs(c:GetProfessionChoices()) do
+                root:CreateRadio(profession.name, isSelected, OnDetailSelected, profession);
+            end
         elseif IsZoneEvent(eventType) then
             AddZoneRadios(root, 947, isSelected, OnDetailSelected);
         end
@@ -385,6 +451,8 @@ local function BuildForm(f)
 
     form.CbPvE = CreateFormCheckbox("GqUiFrameBindingForm_CbPVE", c:GetText("in PvE situations"), c.FIELD_PVE);
     form.CbPvP = CreateFormCheckbox("GqUiFrameBindingForm_CbPVP", c:GetText("in PvP situations"), c.FIELD_PVP);
+    form.CbBattleground = CreateFormCheckbox("GqUiFrameBindingForm_CbBattleground", c:GetText("in battlegrounds"),
+        c.FIELD_BATTLEGROUND);
 
     form.Warning = form:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall");
     form.Warning:SetWidth(270);
@@ -424,16 +492,19 @@ local function ApplyFormState()
     end
     form.CbPvE:SetEnabled(controlsEnabled);
     form.CbPvP:SetEnabled(controlsEnabled);
+    form.CbBattleground:SetEnabled(controlsEnabled);
     UpdateAddButton();
 end
 
 local function OpenBindingForm()
     formValues = {
         [c.FIELD_PVE] = true,
-        [c.FIELD_PVP] = true
+        [c.FIELD_PVP] = true,
+        [c.FIELD_BATTLEGROUND] = true
     };
     form.CbPvE:SetChecked(true);
     form.CbPvP:SetChecked(true);
+    form.CbBattleground:SetChecked(true);
     form.Warning:SetText();
     SetErrorMessage();
     SetPickerRowShown(form.detailRow, false);

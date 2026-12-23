@@ -29,6 +29,10 @@ c.EVENT_RAID_JOIN = "EVENT_RAID_JOIN";
 c.EVENT_RAID_LEAVE = "EVENT_RAID_LEAVE";
 c.EVENT_BG_ENTER = "EVENT_BG_ENTER";
 c.EVENT_BG_LEAVE = "EVENT_BG_LEAVE";
+c.EVENT_DUNGEON_ENTER = "EVENT_DUNGEON_ENTER";
+c.EVENT_DUNGEON_LEAVE = "EVENT_DUNGEON_LEAVE";
+c.EVENT_RAIDINSTANCE_ENTER = "EVENT_RAIDINSTANCE_ENTER";
+c.EVENT_RAIDINSTANCE_LEAVE = "EVENT_RAIDINSTANCE_LEAVE";
 c.EVENT_ZONE_ENTER = "EVENT_ZONE_ENTER";
 c.EVENT_ZONE_LEAVE = "EVENT_ZONE_LEAVE";
 c.EVENT_PVP_ENABLE = "EVENT_PVP_ENABLE";
@@ -45,6 +49,8 @@ c.EVENT_SHAPESHIFT_OUT = "EVENT_SHAPESHIFT_OUT";
 c.EVENT_AURA_CHANGED = "EVENT_AURA_CHANGED"; -- paladin auras
 c.EVENT_STANCE_CHANGED = "EVENT_STANCE_CHANGED"; -- warrior stances
 c.EVENT_TALENTS_CHANGED = "EVENT_TALENTS_CHANGED"; -- spec group swap
+c.EVENT_PROFESSION_OPEN = "EVENT_PROFESSION_OPEN"; -- profession window
+c.EVENT_PROFESSION_CLOSE = "EVENT_PROFESSION_CLOSE";
 
 local events, eventNamesSorted;
 function c:GetEvents()
@@ -60,6 +66,10 @@ function c:GetEvents()
             [c.EVENT_RAID_LEAVE] = c:GetText("on leaving raid"),
             [c.EVENT_BG_ENTER] = c:GetText("on entering battleground"),
             [c.EVENT_BG_LEAVE] = c:GetText("on leaving battleground"),
+            [c.EVENT_DUNGEON_ENTER] = c:GetText("on entering dungeon"),
+            [c.EVENT_DUNGEON_LEAVE] = c:GetText("on leaving dungeon"),
+            [c.EVENT_RAIDINSTANCE_ENTER] = c:GetText("on entering raid instance"),
+            [c.EVENT_RAIDINSTANCE_LEAVE] = c:GetText("on leaving raid instance"),
             [c.EVENT_ZONE_ENTER] = c:GetText("on entering zone"),
             [c.EVENT_ZONE_LEAVE] = c:GetText("on leaving zone"),
             [c.EVENT_PVP_ENABLE] = c:GetText("on enabling PvP"),
@@ -75,7 +85,9 @@ function c:GetEvents()
             [c.EVENT_SHAPESHIFT_OUT] = c:GetText("on shapeshift (leave)"),
             [c.EVENT_AURA_CHANGED] = c:GetText("on aura change"),
             [c.EVENT_STANCE_CHANGED] = c:GetText("on stance change"),
-            [c.EVENT_TALENTS_CHANGED] = c:GetText("on talents change")
+            [c.EVENT_TALENTS_CHANGED] = c:GetText("on talents change"),
+            [c.EVENT_PROFESSION_OPEN] = c:GetText("on opening profession window"),
+            [c.EVENT_PROFESSION_CLOSE] = c:GetText("on closing profession window")
         };
     end
     return events;
@@ -877,6 +889,39 @@ function c:GetTalentSpecializationsSorted()
     return talentSpecializationSorted;
 end
 
+----- [ professions ] -----
+
+local PROFESSION_ANY = 0;
+
+-- details of the profession window events: any profession first, then the character's own ones
+function c:GetProfessionChoices()
+    local choices = c:GetCraftingProfessions();
+    table.sort(choices, function(a, b)
+        return a.name < b.name;
+    end);
+    table.insert(choices, 1, {
+        name = c:GetText("Any profession"),
+        skillLineId = PROFESSION_ANY
+    });
+    return choices;
+end
+
+-- bindings: index -> binding of a profession window event. Keeps the ones of this profession, or without any those
+-- of any profession.
+function c:FilterProfessionBindings(bindings, skillLineId)
+    local own, any = {}, {};
+    for index, binding in pairs(bindings) do
+        local subType = binding[c.FIELD_SUBTYPE];
+        local boundId = subType and subType["skillLineId"];
+        if boundId == skillLineId then
+            own[index] = binding;
+        elseif boundId == PROFESSION_ANY then
+            any[index] = binding;
+        end
+    end
+    return next(own) and own or any;
+end
+
 ----- [ zones ] -----
 
 local zoneCache = {};
@@ -932,11 +977,8 @@ local battlegroundMapIds = {
     [1461] = true
 };
 
-local function IsInBattleground()
-    local instanceType = c:SafeCall(function()
-        return select(2, IsInInstance());
-    end);
-    return instanceType == "pvp" or c:ReadState(C_PvP and C_PvP.IsBattleground) == true;
+function c:IsOnBattleground()
+    return c:GetInstanceType() == "pvp" or c:ReadState(C_PvP and C_PvP.IsBattleground) == true;
 end
 
 -- Forever's battleground map ids may differ from Classic's: the player's current map counts as a battleground
@@ -948,7 +990,7 @@ function c:IsZoneBattleground(mapId)
     if battlegroundMapIds[mapId] then
         return true;
     end
-    if mapId == c:SafeCall(C_Map.GetBestMapForUnit, "player") and IsInBattleground() then
+    if mapId == c:SafeCall(C_Map.GetBestMapForUnit, "player") and c:IsOnBattleground() then
         battlegroundMapIds[mapId] = true;
         return true;
     end

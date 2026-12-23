@@ -257,8 +257,14 @@ local function firstFreeBagSlot(extra)
 end
 
 -- Pick up (cursor empty). The item stays where it is, locked.
+H.spellTargets = {}; -- items an armed item spell (H.spellTargeting) was cast on by picking them up
 local function pickup(loc)
     local inst = getAt(loc);
+    if inst and H.spellTargeting then
+        H.spellTargets[#H.spellTargets + 1] = inst.key;
+        H.spellTargeting = nil;
+        return false;
+    end
     if not inst or isLocked(loc) then
         return false;
     end

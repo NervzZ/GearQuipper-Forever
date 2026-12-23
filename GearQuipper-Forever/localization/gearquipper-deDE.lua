@@ -59,6 +59,17 @@ L["Highlight switched slots"]                                                   
 L["Ignore manually switched items for the next event triggered set switch"]                             = "Ignoriere manuell gewechselte Ausrüstung beim nächsten durch ein Event ausgelösten Setwechsel";
 L["in PvE situations"]                                                                                  = "in PvE-Situationen";
 L["in PvP situations"]                                                                                  = "in PvP-Situationen";
+L["in battlegrounds"]                                                                                   = "in Schlachtfeldern";
+L["Everywhere"]                                                                                         = "Überall";
+L["BG"]                                                                                                 = "BG";
+L["Any profession"]                                                                                     = "Beliebiger Beruf";
+L["< choose profession >"]                                                                              = "< Beruf wählen >";
+L["on entering dungeon"]                                                                                = "Dungeon betreten";
+L["on leaving dungeon"]                                                                                 = "Dungeon verlassen";
+L["on entering raid instance"]                                                                          = "Schlachtzugsinstanz betreten";
+L["on leaving raid instance"]                                                                           = "Schlachtzugsinstanz verlassen";
+L["on opening profession window"]                                                                       = "Berufsfenster öffnen";
+L["on closing profession window"]                                                                       = "Berufsfenster schließen";
 L["Invalid set name: \"%s\". Set names must [1] not be empty, [2] be unique (case insensitive) and [3] not contain \"$\" (reserved)."] = "Ungültiger Set-Name: \"%s\". Set-Namen müssen [1] nicht leer sein, [2] einzigartig sein (ignoriert Groß-/Kleinschreibung) und [3] dürfen nicht \"$\" enthalten (reserviert).";
 L["Macro warning: There is no set named \"%s\"."]                                                       = "Makro-Warnung: Es gibt kein Set namens \"%s\".";
 L["Missing Items: %s"]                                                                                  = "Fehlende Gegenstände: %s";

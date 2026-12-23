@@ -43,6 +43,7 @@ c.FIELD_SUBSUBTYPE = "FIELD_SUBSUBTYPE"; -- transient
 c.FIELD_NAME = "FIELD_NAME";
 c.FIELD_PVE = "FIELD_PVE";
 c.FIELD_PVP = "FIELD_PVP";
+c.FIELD_BATTLEGROUND = "FIELD_BATTLEGROUND"; -- nil in bindings from before 1.4.0
 c.FIELD_ENABLED = "FIELD_ENABLED";
 
 function c:InitDatabase()
@@ -214,12 +215,16 @@ function c:LoadPreviousSetName()
     return GQ_DATA[c:GetRealmName()][c:GetCharName()][FIELD_LASTSET];
 end
 
-function c:SaveCurrentSetName(setName)
-    c:DebugPrint("SaveCurrentSetName", setName);
-    if GQ_DATA[c:GetRealmName()][c:GetCharName()][FIELD_CURRENTSET] ~= setName then
-        GQ_DATA[c:GetRealmName()][c:GetCharName()][FIELD_LASTSET] =
-            GQ_DATA[c:GetRealmName()][c:GetCharName()][FIELD_CURRENTSET];
-        GQ_DATA[c:GetRealmName()][c:GetCharName()][FIELD_CURRENTSET] = setName;
+-- lastSetName: what the previous set is from now on (false: none) instead of the set worn until now
+function c:SaveCurrentSetName(setName, lastSetName)
+    c:DebugPrint("SaveCurrentSetName", setName, lastSetName);
+    local charData = GQ_DATA[c:GetRealmName()][c:GetCharName()];
+    if charData[FIELD_CURRENTSET] ~= setName then
+        charData[FIELD_LASTSET] = charData[FIELD_CURRENTSET];
+        charData[FIELD_CURRENTSET] = setName;
+    end
+    if lastSetName ~= nil and lastSetName ~= setName then
+        charData[FIELD_LASTSET] = lastSetName or nil;
     end
 end
 
@@ -452,6 +457,35 @@ end
 
 ----- [ event ] -----
 
+-- the events of entering and leaving a battleground have no battleground tick
+function c:HasBattlegroundTick(eventType)
+    return eventType ~= c.EVENT_BG_ENTER and eventType ~= c.EVENT_BG_LEAVE;
+end
+
+-- Whether the binding runs inside battlegrounds. Bindings from before this tick existed follow their PvP tick (a
+-- battleground is a PvP situation).
+function c:LoadBattlegroundTick(binding)
+    local value = binding[c.FIELD_BATTLEGROUND];
+    if value == nil then
+        value = binding[c.FIELD_PVP];
+    end
+    return value and true or false;
+end
+
+-- "on entering zone (Durotar)", or nil for an event this version does not know
+local function GetEventText(binding)
+    local event = c:GetEvents()[binding[c.FIELD_TYPE]];
+    local subType = binding[c.FIELD_SUBTYPE];
+    if event and subType then
+        if subType["mapID"] then
+            event = event .. " (" .. c:GetZoneDisplayName(subType["mapID"]) .. ")";
+        elseif subType["skillLineId"] then
+            event = event .. " (" .. subType["name"] .. ")";
+        end
+    end
+    return event;
+end
+
 function c:SaveEventBinding(binding, index)
     c:DebugPrint("SaveEventBinding", binding, index);
     if index then
@@ -465,11 +499,7 @@ function c:SaveEventBinding(binding, index)
     end
 
     -- notification
-    local event = c:GetEvents()[binding[c.FIELD_TYPE]];
-    if event and binding[c.FIELD_SUBTYPE] and binding[c.FIELD_SUBTYPE]["mapID"] then
-        -- zone
-        event = event .. " (" .. c:GetZoneDisplayName(binding[c.FIELD_SUBTYPE]["mapID"]) .. ")";
-    end
+    local event = GetEventText(binding);
 
     local setName = binding[c.FIELD_NAME];
     if setName == c.KEYWORD_PREVIOUS then
@@ -509,11 +539,7 @@ function c:DeleteEventBinding(index)
         table.remove(GQ_DATA[c:GetRealmName()][c:GetCharName()][FIELD_EVENTS], index);
 
         -- notification
-        local event = c:GetEvents()[binding[c.FIELD_TYPE]];
-        if event and binding[c.FIELD_SUBTYPE] and binding[c.FIELD_SUBTYPE]["mapID"] then
-            -- zone
-            event = event .. " (" .. c:GetZoneDisplayName(binding[c.FIELD_SUBTYPE]["mapID"]) .. ")";
-        end
+        local event = GetEventText(binding);
 
         local setName = binding[c.FIELD_NAME];
         if setName == c.KEYWORD_PREVIOUS then
@@ -669,6 +695,10 @@ end
 function c:SetEventsEnabled(value)
     if GQ_DATA[c:GetRealmName()][c:GetCharName()] then
         GQ_DATA[c:GetRealmName()][c:GetCharName()][FIELD_EVENTS_ENABLED] = value;
+    end
+    if not value then
+        -- events that end from now on go unnoticed
+        c:ResetEventLayers();
     end
 end
 

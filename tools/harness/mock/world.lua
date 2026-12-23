@@ -551,6 +551,7 @@ H.maps = {
     [1459] = {mapID = 1459, name = "Alterac Valley", mapType = 3, parentMapID = 1415, flags = 0},
     [1460] = {mapID = 1460, name = "Warsong Gulch", mapType = 3, parentMapID = 1414, flags = 0},
     [1461] = {mapID = 1461, name = "Arathi Basin", mapType = 3, parentMapID = 1415, flags = 0},
+    [291] = {mapID = 291, name = "The Deadmines", mapType = 4, parentMapID = 1415, flags = 0},
 };
 H.zones = {
     stormwind = {mapId = 1453, zone = "Stormwind City", subzone = "Trade District", resting = true},
@@ -559,6 +560,8 @@ H.zones = {
     wsg = {mapId = 1460, zone = "Warsong Gulch", subzone = "", instance = "pvp", bg = true},
     ab = {mapId = 1461, zone = "Arathi Basin", subzone = "", instance = "pvp", bg = true},
     av = {mapId = 1459, zone = "Alterac Valley", subzone = "", instance = "pvp", bg = true},
+    deadmines = {mapId = 291, zone = "The Deadmines", subzone = "", instance = "party"},
+    onyxia = {zone = "Onyxia's Lair", subzone = "", instance = "raid"}, -- an instance without a map
 };
 H.zone = H.zones.stormwind;
 

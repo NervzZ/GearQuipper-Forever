@@ -6,6 +6,9 @@ local switchId, switchQueue, switching, bankAction = 0, {};
 local inCombat, notifyInventoryError, actionBlocked, combatEquipBlockedNotified;
 
 local lastMapId, lastDruidForm, lastPaladinAura, lastWarriorStance, lastSpecGroup;
+local professionWindowOpen, professionCheckPending, lastProfession, revivePending;
+-- true while the event of leaving combat is handled: its set goes on before what was asked for during the fight
+local combatEnding;
 local druidShapeshiftPending, paladinAuraPending, warriorStancePending, unitAuraPending;
 local lastGearAndBagsCache, enchantSnapshotPinned, enchantCheckPending;
 local talentChangeId, talentChangePending = 0, false;
@@ -23,6 +26,7 @@ local QUEUE_CAUSE_INVENTORY = "inventory";
 -- edge detector keys (c:InitState / c:UpdateState)
 local STATE_MOUNT, STATE_STEALTH, STATE_PVP, STATE_AFK = "mount", "stealth", "pvp", "afk";
 local STATE_PARTY, STATE_RAID, STATE_SWIM = "party", "raid", "swim";
+local STATE_DUNGEON, STATE_RAIDINSTANCE = "dungeon", "raidinstance";
 
 local AZEROTH_MAP_ID = 947;
 
@@ -51,8 +55,14 @@ local MAX_LANDING_WAIT = 5;
 local TALENT_SETTLE_MS = 200;
 local TALENT_CAST_WAIT, TALENT_CAST_WAIT_TRIES = 0.1, 50;
 
+-- seconds: how often a waiting switch looks whether the spell cursor (see c:IsSpellTargetingItem) is gone
+local TARGETING_WAIT = 0.2;
+-- seconds: changing the profession in the open window closes and shows it; only the outcome counts
+local PROFESSION_SETTLE = 0.1;
+
 c.SWITCHARG_FIRST = "SWITCHARG_FIRST";
 c.SWITCHARG_ID = "SWITCHARG_ID";
+c.SWITCHARG_LASTSET = "SWITCHARG_LASTSET"; -- what "previous set" means after the switch (false: none)
 c.SWITCHARG_NOTIFY = "SWITCHARG_NOTIFY";
 c.SWITCHARG_ONFINISHED = "SWITCHARG_ONFINISHED";
 c.SWITCHARG_SETNAME = "SWITCHARG_SETNAME";
@@ -139,8 +149,11 @@ end
 local switchEchoSlots, switchEchoUntil = {}, 0;
 local SWITCH_ECHO_SECONDS = 2;
 
-function c:SetSwitching(value)
+local runningSwitch; -- the running switch's args until its set is saved as the current one
+
+function c:SetSwitching(value, switchArgs)
     switching = value;
+    runningSwitch = value and switchArgs or nil;
     if value then
         wipe(switchEchoSlots);
         c:DebugPrint("Switching: true");
@@ -431,6 +444,15 @@ local function CheckMountState()
     end
 end
 
+-- whether the player is inside a dungeon / a raid instance (nil: unknown)
+local function ReadInstanceStates()
+    local instanceType = c:GetInstanceType();
+    if instanceType == nil then
+        return nil, nil;
+    end
+    return instanceType == "party", instanceType == "raid";
+end
+
 local function InitEventStates()
     c:InitState(STATE_MOUNT, ReadMountState());
     c:InitState(STATE_STEALTH, c:ReadState(IsStealthed));
@@ -439,6 +461,12 @@ local function InitEventStates()
     c:InitState(STATE_PVP, c:ReadState(UnitIsPVP, "player"));
     c:InitState(STATE_AFK, c:ReadState(UnitIsAFK, "player"));
     c:InitState(STATE_SWIM, c:ReadState(IsSwimming));
+    local inDungeon, inRaid = ReadInstanceStates();
+    c:InitState(STATE_DUNGEON, inDungeon);
+    c:InitState(STATE_RAIDINSTANCE, inRaid);
+
+    c:ResetEventLayers();
+    professionWindowOpen, lastProfession = false, nil;
 
     lastMapId = c:SafeCall(C_Map.GetBestMapForUnit, "player");
     c:IsZoneBattleground(lastMapId); -- remembers the map when logging in inside a battleground
@@ -480,6 +508,70 @@ end
 local function ReleaseEnchantSnapshot()
     if not enchantCheckPending then
         enchantSnapshotPinned = false;
+    end
+end
+
+-- Zone and instance events. A corpse run is no visit: while dead nothing counts, the next check once alive compares with
+-- where the player was before.
+local function CheckLocation()
+    if c:IsDead() then
+        return;
+    end
+    local inDungeon, inRaid = ReadInstanceStates();
+    local dungeonEdge = c:UpdateState(STATE_DUNGEON, inDungeon);
+    local raidEdge = c:UpdateState(STATE_RAIDINSTANCE, inRaid);
+    -- the instance decides over its zone: left before the next zone is entered, entered after it
+    if dungeonEdge == false then
+        c:HandleEvent(c.EVENT_DUNGEON_LEAVE);
+    end
+    if raidEdge == false then
+        c:HandleEvent(c.EVENT_RAIDINSTANCE_LEAVE);
+    end
+    c:NewZone();
+    if dungeonEdge == true then
+        c:HandleEvent(c.EVENT_DUNGEON_ENTER);
+    end
+    if raidEdge == true then
+        c:HandleEvent(c.EVENT_RAIDINSTANCE_ENTER);
+    end
+end
+
+-- Alive again: what was put off while dead. PLAYER_ALIVE also fires when the spirit is released; then all of it is put
+-- off once more.
+local function ScheduleReviveCheck()
+    if not revivePending then
+        revivePending = true;
+        C_Timer.After(c:GetHomeLatency(SwitchDelay()) / 1000, function()
+            revivePending = false;
+            CheckLocation();
+            c:ResumeSwitchQueue();
+        end);
+    end
+end
+
+local function CheckProfessionWindow()
+    professionCheckPending = false;
+    local profession;
+    if professionWindowOpen then
+        profession = c:GetOpenProfession();
+        if profession == nil then
+            -- not known yet: more trade skill events follow
+            return;
+        end
+    end
+    profession = profession or nil;
+    if profession ~= lastProfession then
+        local previousProfession = lastProfession;
+        lastProfession = profession;
+        c:DebugPrint("Profession window:", previousProfession, profession);
+        c:ProfessionChanged(previousProfession, profession);
+    end
+end
+
+local function ScheduleProfessionCheck()
+    if not professionCheckPending then
+        professionCheckPending = true;
+        C_Timer.After(PROFESSION_SETTLE, CheckProfessionWindow);
     end
 end
 
@@ -659,13 +751,14 @@ local function RegisterPlayerEvents(...)
     end
 end
 
-RegisterEvents("ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "TRADE_SKILL_SHOW");
+RegisterEvents("ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE",
+    "TRADE_SKILL_DATA_SOURCE_CHANGED", "TRADE_SKILL_LIST_UPDATE");
 
 -- event bindings
 RegisterEvents("PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "SPELL_UPDATE_USABLE", "MIRROR_TIMER_START",
     "MIRROR_TIMER_STOP", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA", "GROUP_ROSTER_UPDATE",
     "RAID_ROSTER_UPDATE", "PLAYER_MOUNT_DISPLAY_CHANGED", "UPDATE_STEALTH", "UPDATE_SHAPESHIFT_FORM",
-    "UPDATE_SHAPESHIFT_FORMS", "ACTIVE_TALENT_GROUP_CHANGED");
+    "UPDATE_SHAPESHIFT_FORMS", "ACTIVE_TALENT_GROUP_CHANGED", "PLAYER_ALIVE", "PLAYER_UNGHOST");
 RegisterPlayerEvents("PLAYER_FLAGS_CHANGED", "UNIT_FACTION", "UNIT_AURA");
 
 -- core features
@@ -714,7 +807,7 @@ c.eventFrame:HookScript("OnEvent", function(self, event, arg1, arg2, arg3)
             };
         else
             CheckMountState();
-            c:NewZone();
+            CheckLocation();
         end
     elseif event == "PLAYER_FLAGS_CHANGED" or event == "UNIT_FACTION" then
         FireEdge(c:UpdateState(STATE_PVP, c:ReadState(UnitIsPVP, "player")), c.EVENT_PVP_ENABLE, c.EVENT_PVP_DISABLE);
@@ -792,7 +885,16 @@ c.eventFrame:HookScript("OnEvent", function(self, event, arg1, arg2, arg3)
         if c.playerLogin then
             TalentGroupChanged(arg1, arg2);
         end
+    elseif event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
+        ScheduleReviveCheck();
+    elseif event == "TRADE_SKILL_CLOSE" then
+        professionWindowOpen = false;
+        ScheduleProfessionCheck();
+    elseif event == "TRADE_SKILL_DATA_SOURCE_CHANGED" or event == "TRADE_SKILL_LIST_UPDATE" then
+        ScheduleProfessionCheck();
     elseif event == "TRADE_SKILL_SHOW" then
+        professionWindowOpen = true;
+        ScheduleProfessionCheck();
         c:HookBlizzardFrameScripts();
         c:HookCharacterStatsFrameScripts();
         c:SetFramePositions();
@@ -803,7 +905,7 @@ c.eventFrame:HookScript("OnEvent", function(self, event, arg1, arg2, arg3)
         FireEdge(c:UpdateState(STATE_SWIM, c:ReadState(IsSwimming)), c.EVENT_SUBMERGE, c.EVENT_EMERGE);
     elseif c:StartsWith(event, "ZONE_CHANGED") then
         if c.firstZoneEntered then
-            c:NewZone();
+            CheckLocation();
         else
             c.firstZoneEntered = true;
         end
@@ -840,7 +942,74 @@ function c:EquipmentChanged(slotId)
     end
 end
 
-function c:HandleEvent(eventType, eventSubType)
+-- PvE / PvP / battleground ticks. Inside a battleground only its own tick counts, except for the events of entering and
+-- leaving it, which have none.
+local function IsBindingAllowed(binding)
+    if c:IsOnBattleground() and c:HasBattlegroundTick(binding[c.FIELD_TYPE]) then
+        return c:LoadBattlegroundTick(binding);
+    end
+    local currentPvPState = c:ReadState(UnitIsPVP, "player");
+    if currentPvPState == nil then
+        currentPvPState = c:GetState(STATE_PVP) == true;
+    end
+    if currentPvPState then
+        return binding[c.FIELD_PVP] and true or false;
+    end
+    return binding[c.FIELD_PVE] and true or false;
+end
+
+-- The event's binding and whether its ticks let it run now: the first one that may run, else the first one.
+function c:FindEventBinding(eventType, eventSubType)
+    local filter = {
+        [c.FIELD_TYPE] = eventType
+    };
+    if eventType == c.EVENT_ZONE_ENTER or eventType == c.EVENT_ZONE_LEAVE then
+        filter[c.FIELD_SUBTYPE] = c:GetZoneInfo(eventSubType);
+    elseif eventType == c.EVENT_SHAPESHIFT_IN or eventType == c.EVENT_SHAPESHIFT_OUT then
+        -- druid shapes
+        filter[c.FIELD_SUBTYPE] = {
+            name = c:GetDruidForms()[eventSubType],
+            spellId = eventSubType
+        };
+    elseif eventType == c.EVENT_AURA_CHANGED then
+        -- paladin auras
+        filter[c.FIELD_SUBTYPE] = {
+            name = c:GetPaladinAuras()[eventSubType],
+            spellId = eventSubType
+        };
+    elseif eventType == c.EVENT_STANCE_CHANGED then
+        -- warrior stances
+        filter[c.FIELD_SUBTYPE] = {
+            name = c:GetWarriorStances()[eventSubType],
+            spellId = eventSubType
+        };
+    elseif eventType == c.EVENT_TALENTS_CHANGED then
+        -- spec group (1 or 2)
+        filter[c.FIELD_SUBTYPE] = {
+            name = c:GetTalentSpecializations()[eventSubType],
+            spellId = eventSubType
+        };
+    end
+
+    local matches = c:LoadEventBindings(filter);
+    if eventType == c.EVENT_PROFESSION_OPEN or eventType == c.EVENT_PROFESSION_CLOSE then
+        matches = c:FilterProfessionBindings(matches, eventSubType);
+    end
+    local firstBinding;
+    for index = 1, #c:LoadEventBindings() do
+        local binding = matches[index];
+        if binding and binding[c.FIELD_ENABLED] ~= false then
+            if IsBindingAllowed(binding) then
+                return binding, true;
+            end
+            firstBinding = firstBinding or binding;
+        end
+    end
+    return firstBinding, false;
+end
+
+-- hold: another event follows at once, see c:RunEventBinding. Returns true when a binding ran.
+function c:HandleEvent(eventType, eventSubType, hold)
     if eventType == c.EVENT_MOUNT then
         c:InitState(STATE_MOUNT, true);
     elseif eventType == c.EVENT_DISMOUNT then
@@ -852,53 +1021,27 @@ function c:HandleEvent(eventType, eventSubType)
     end
 
     if c:IsEventsEnabled() then
-        local filter = {
-            [c.FIELD_TYPE] = eventType
-        };
-        if eventType == c.EVENT_ZONE_ENTER or eventType == c.EVENT_ZONE_LEAVE then
-            filter[c.FIELD_SUBTYPE] = c:GetZoneInfo(eventSubType);
-        elseif eventType == c.EVENT_SHAPESHIFT_IN or eventType == c.EVENT_SHAPESHIFT_OUT then
-            -- druid shapes
-            filter[c.FIELD_SUBTYPE] = {
-                name = c:GetDruidForms()[eventSubType],
-                spellId = eventSubType
-            };
-        elseif eventType == c.EVENT_AURA_CHANGED then
-            -- paladin auras
-            filter[c.FIELD_SUBTYPE] = {
-                name = c:GetPaladinAuras()[eventSubType],
-                spellId = eventSubType
-            };
-        elseif eventType == c.EVENT_STANCE_CHANGED then
-            -- warrior stances
-            filter[c.FIELD_SUBTYPE] = {
-                name = c:GetWarriorStances()[eventSubType],
-                spellId = eventSubType
-            };
-        elseif eventType == c.EVENT_TALENTS_CHANGED then
-            -- spec group (1 or 2)
-            filter[c.FIELD_SUBTYPE] = {
-                name = c:GetTalentSpecializations()[eventSubType],
-                spellId = eventSubType
-            };
-        end
+        local binding, allowed = c:FindEventBinding(eventType, eventSubType);
+        return c:RunEventBinding(eventType, eventSubType, binding, allowed, hold);
+    end
+end
 
-        local setBindings = c:LoadEventBindings(filter);
-        if setBindings then
-            local currentPvPState = c:ReadState(UnitIsPVP, "player");
-            if currentPvPState == nil then
-                currentPvPState = c:GetState(STATE_PVP) == true;
-            end
-            for index, binding in pairs(setBindings) do
-                if (binding[c.FIELD_ENABLED] == nil or binding[c.FIELD_ENABLED]) and
-                    ((binding[c.FIELD_PVE] and not currentPvPState) or (binding[c.FIELD_PVP] and currentPvPState)) then
-                    c:QueueSwitch({
-                        [c.SWITCHARG_SETNAME] = binding[c.FIELD_NAME]
-                    });
-                    return true;
-                end
-            end
-        end
+-- previousProfession, profession: skill line ids, nil = no window
+function c:ProfessionChanged(previousProfession, profession)
+    if previousProfession and profession and c:IsEventsEnabled() and
+        c:FindEventBinding(c.EVENT_PROFESSION_OPEN, previousProfession) ==
+        c:FindEventBinding(c.EVENT_PROFESSION_OPEN, profession) and
+        c:FindEventBinding(c.EVENT_PROFESSION_CLOSE, previousProfession) ==
+        c:FindEventBinding(c.EVENT_PROFESSION_CLOSE, profession) then
+        -- "any profession" covers both
+        return;
+    end
+    if previousProfession then
+        c:HandleEvent(c.EVENT_PROFESSION_CLOSE, previousProfession, profession ~= nil);
+    end
+    if profession then
+        c:HandleEvent(c.EVENT_PROFESSION_OPEN, profession);
+        c:ReleaseHeldSet();
     end
 end
 
@@ -988,7 +1131,9 @@ function c:LeaveCombat()
     inCombat = false;
     lastGearAndBagsCache = nil;
     enchantSnapshotPinned = false;
+    combatEnding = true;
     c:HandleEvent(c.EVENT_COMBAT_LEAVE);
+    combatEnding = false;
 
     if #switchQueue > 0 then
         c:RequeueFirst();
@@ -1003,10 +1148,6 @@ end
 
 function c:IsDead()
     return c:ReadState(UnitIsDeadOrGhost, "player") == true;
-end
-
-function c:IsOnBattleground()
-    return C_PvP ~= nil and c:ReadState(C_PvP.IsBattleground) == true;
 end
 
 -- channels do not count (as before)
@@ -1139,14 +1280,76 @@ end
 
 local RunSwitchPass, DrainQueue;
 
-local function ResolveSetName(setName)
-    if setName == c.KEYWORD_PREVIOUS then
-        return c:LoadPreviousSetName();
+-- The set worn once the running switch and the queue are done, and the set "[Previous set]" means then.
+function c:GetPlannedSets()
+    local planned, previous = c:LoadCurrentSetName(), c:LoadPreviousSetName();
+    local function Apply(switchArgs)
+        local setName, lastSetName = switchArgs[c.SWITCHARG_SETNAME], switchArgs[c.SWITCHARG_LASTSET];
+        if setName == c.KEYWORD_PREVIOUSEQUIPMENT then
+            setName = previous;
+        end
+        if setName ~= planned then
+            planned, previous = setName, planned;
+        end
+        if lastSetName ~= nil and lastSetName ~= planned then
+            previous = lastSetName or nil;
+        end
     end
-    return setName;
+    if runningSwitch then
+        Apply(runningSwitch);
+    end
+    for _, switchArgs in ipairs(switchQueue) do
+        Apply(switchArgs);
+    end
+    return planned, previous;
 end
 
+-- position in the queue of a request that has not started yet
+local function FindWaitingSwitch(switchArgs)
+    for index, queuedArgs in ipairs(switchQueue) do
+        if queuedArgs == switchArgs then
+            return index;
+        end
+    end
+end
+
+function c:IsSwitchWaiting(switchArgs)
+    return FindWaitingSwitch(switchArgs) ~= nil;
+end
+
+-- Takes a switch that has not started yet out of the queue again.
+function c:DropQueuedSwitch(switchArgs)
+    local index = FindWaitingSwitch(switchArgs);
+    if index then
+        table.remove(switchQueue, index);
+    end
+end
+
+-- No event tells reliably that the spell cursor is gone without a cast.
+local targetingWaitPending;
+local function AwaitItemTargeting()
+    if targetingWaitPending then
+        return;
+    end
+    targetingWaitPending = true;
+    C_Timer.After(TARGETING_WAIT, function()
+        targetingWaitPending = false;
+        if #switchQueue > 0 then
+            if c:IsSpellTargetingItem() then
+                AwaitItemTargeting();
+            else
+                DrainQueue();
+            end
+        end
+    end);
+end
+
+-- returns true when the request was added (false: the same one waits already)
 local function AddToQueue(switchArgs)
+    if c:IsSpellTargetingItem() then
+        AwaitItemTargeting();
+    end
+
     if not switchArgs[c.SWITCHARG_QUEUE_CAUSE] then
         if c:IsInCombat() then
             switchArgs[c.SWITCHARG_QUEUE_CAUSE] = QUEUE_CAUSE_COMBAT;
@@ -1173,18 +1376,13 @@ local function AddToQueue(switchArgs)
     else
         -- dont queue if already queued last
         c:DebugPrint("Switch request not queued.");
-        return;
+        return false;
     end
 
-    if switchArgs[c.SWITCHARG_NOTIFY] == nil or switchArgs[c.SWITCHARG_NOTIFY] then
-        if switchArgs[c.SWITCHARG_SETNAME] == c.KEYWORD_PREVIOUS then
-            switchArgs[c.SWITCHARG_SETNAME] = c:LoadPreviousSetName() or c.KEYWORD_PREVIOUS;
-        end
-
-        if GQ_OPTIONS[c.OPT_NOTIFYQUEUES] then
-            c:Println(c:GetText("Switch to \"%s\" queued.", switchArgs[c.SWITCHARG_SETNAME]));
-        end
+    if switchArgs[c.SWITCHARG_NOTIFY] ~= false and GQ_OPTIONS[c.OPT_NOTIFYQUEUES] then
+        c:Println(c:GetText("Switch to \"%s\" queued.", switchArgs[c.SWITCHARG_SETNAME]));
     end
+    return true;
 end
 
 -- starts the next queued switch if nothing keeps it waiting (combat end and cast end resume the others)
@@ -1201,6 +1399,10 @@ DrainQueue = function()
     end
 end
 
+function c:ResumeSwitchQueue()
+    DrainQueue();
+end
+
 -- watch: the actions of the switch's last pass. The switching flag stays up until they have landed, so the switch's own
 -- equip events are never auto-saved.
 function c:FinishSwitch(switchArgs, watch)
@@ -1215,6 +1417,7 @@ function c:FinishSwitch(switchArgs, watch)
             NotifyCombatEquipBlocked();
             AddToQueue({
                 [c.SWITCHARG_SETNAME] = setName,
+                [c.SWITCHARG_LASTSET] = switchArgs[c.SWITCHARG_LASTSET],
                 [c.SWITCHARG_FIRST] = true,
                 [c.SWITCHARG_QUEUE_CAUSE] = QUEUE_CAUSE_COMBAT,
                 [c.SWITCHARG_NOTIFY] = false
@@ -1249,6 +1452,7 @@ function c:FinishSwitch(switchArgs, watch)
     end);
 end
 
+-- Returns true when the request has to wait in the queue (not when the same one waits already).
 function c:QueueSwitch(switchArgs)
     -- for simple set name string call
     if type(switchArgs) == "string" then
@@ -1260,23 +1464,44 @@ function c:QueueSwitch(switchArgs)
         return;
     end
 
-    local setName = ResolveSetName(switchArgs[c.SWITCHARG_SETNAME]);
     c:DebugPrint("Switch request for:", switchArgs[c.SWITCHARG_SETNAME]);
+    if switchArgs[c.SWITCHARG_SETNAME] == c.KEYWORD_PREVIOUS then
+        switchArgs[c.SWITCHARG_SETNAME] = select(2, c:GetPlannedSets());
+    end
+    local setName = switchArgs[c.SWITCHARG_SETNAME];
     if not setName then
         -- "$PREVIOUS" without a previous set
         return;
     end
 
     switchArgs[c.SWITCHARG_ID] = switchArgs[c.SWITCHARG_ID] or GetNextSwitchId();
-    if not c:IsSwitching() and not c:IsCastingSpell() and not c:IsDead() and
-        (not c:IsInCombat() or (not c.combatEquipBlocked and c:AffectsOnlyWeapons(setName))) then
+    if combatEnding then
+        switchArgs[c.SWITCHARG_FIRST] = true;
+    end
+    local othersWait = #switchQueue > 0 and not switchArgs[c.SWITCHARG_FIRST];
+    if othersWait and not c:IsInCombat() then
+        -- older requests are about to run (after a cast, a spell cursor or a death): they must not come last
+        local added = AddToQueue(switchArgs);
+        if not c:IsCastingSpell() and not c:IsDead() and not c:IsSpellTargetingItem() then
+            DrainQueue();
+        end
+        return added;
+    end
+
+    -- only weapons change in combat; back to the worn set while another one waits means after that one
+    local possible = not c:IsInCombat() or (not c.combatEquipBlocked and c:AffectsOnlyWeapons(setName) and
+                         not (othersWait and setName == c:LoadCurrentSetName()));
+    if possible and c:IsSpellTargetingItem() then
+        -- goes on as soon as the spell cursor is gone, also in combat
+        switchArgs[c.SWITCHARG_QUEUE_CAUSE] = QUEUE_CAUSE_ACTION;
+    elseif possible and not c:IsSwitching() and not c:IsCastingSpell() and not c:IsDead() then
         -- switch immediately
         c:SwitchToSet(switchArgs);
         c:DebugPrint("Switch request applied immediately.");
-        return;
+        return false;
     end
 
-    AddToQueue(switchArgs);
+    return AddToQueue(switchArgs);
 end
 
 function c:RequeueFirst()
@@ -1634,7 +1859,7 @@ local function EquipSetPass(session)
             if c:IsInCombat() and (c.combatEquipBlocked or not COMBAT_EQUIP_SLOTS[slotId]) then
                 return EndPass(PASS_COMBAT);
             end
-            if c:IsCastingSpell() then
+            if c:IsCastingSpell() or c:IsSpellTargetingItem() then
                 return EndPass(PASS_ACTION);
             end
 
@@ -1673,6 +1898,7 @@ local function InterruptSwitch(session, outcome, watch)
 
     AddToQueue({
         [c.SWITCHARG_SETNAME] = session.setName,
+        [c.SWITCHARG_LASTSET] = session.args[c.SWITCHARG_LASTSET],
         [c.SWITCHARG_FIRST] = true,
         [c.SWITCHARG_QUEUE_CAUSE] = cause,
         [c.SWITCHARG_NOTIFY] = notify
@@ -1690,6 +1916,11 @@ local function InterruptSwitch(session, outcome, watch)
         end
         DrainQueue();
     end);
+end
+
+local function SaveSwitchedSet(session, setName)
+    c:SaveCurrentSetName(setName, session.args[c.SWITCHARG_LASTSET]);
+    runningSwitch = nil;
 end
 
 RunSwitchPass = function(session)
@@ -1734,13 +1965,13 @@ RunSwitchPass = function(session)
                 InterruptSwitch(session, PASS_COMBAT, watch);
                 return;
             end
-            c:SaveCurrentSetName(currentSetName);
+            SaveSwitchedSet(session, currentSetName);
             c:FinishSwitch(session.args, watch);
         end);
         return;
     end
 
-    c:SaveCurrentSetName(currentSetName);
+    SaveSwitchedSet(session, currentSetName);
     c:FinishSwitch(session.args, watch);
 end
 
@@ -1753,8 +1984,7 @@ function c:SwitchToSet(switchArgs)
         return;
     end
 
-    local setName = ResolveSetName(switchArgs[c.SWITCHARG_SETNAME]);
-    setName = setName and c:TableContains(c:LoadSetNames(true), setName, true); -- case insensitive
+    local setName = c:TableContains(c:LoadSetNames(true), switchArgs[c.SWITCHARG_SETNAME], true); -- case insensitive
     if not setName then
         DrainQueue();
         return;
@@ -1770,7 +2000,7 @@ function c:SwitchToSet(switchArgs)
 
     switchArgs[c.SWITCHARG_SETNAME] = setName;
     c:FlushActionBarChanges();
-    c:SetSwitching(setName);
+    c:SetSwitching(setName, switchArgs);
     actionBlocked = false;
     -- items move around now; an old snapshot would read as an enchant
     lastGearAndBagsCache = nil;
