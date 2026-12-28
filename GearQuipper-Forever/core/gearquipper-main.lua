@@ -60,7 +60,14 @@ local TARGETING_WAIT = 0.2;
 -- seconds: changing the profession in the open window closes and shows it; only the outcome counts
 local PROFESSION_SETTLE = 0.1;
 
+-- {slots, set: the gear and the current set when the switch started, moved: the slots it has changed so far}
+c.SWITCHARG_BEFORE = "SWITCHARG_BEFORE";
+-- true: an event's request whose counterpart goes back to the exact gear. It needs a SWITCHARG_BEFORE of its own, so it
+-- is not dropped when the same set waits already.
+c.SWITCHARG_EXACT = "SWITCHARG_EXACT";
 c.SWITCHARG_FIRST = "SWITCHARG_FIRST";
+-- for [Previous equipment]: {slots: slot -> item string, set: the current set with it}; nil: as before the last switch
+c.SWITCHARG_GEAR = "SWITCHARG_GEAR";
 c.SWITCHARG_ID = "SWITCHARG_ID";
 c.SWITCHARG_LASTSET = "SWITCHARG_LASTSET"; -- what "previous set" means after the switch (false: none)
 c.SWITCHARG_NOTIFY = "SWITCHARG_NOTIFY";
@@ -150,10 +157,12 @@ local switchEchoSlots, switchEchoUntil = {}, 0;
 local SWITCH_ECHO_SECONDS = 2;
 
 local runningSwitch; -- the running switch's args until its set is saved as the current one
+local landingGear; -- the running switch's SWITCHARG_BEFORE until its items have landed
 
 function c:SetSwitching(value, switchArgs)
     switching = value;
     runningSwitch = value and switchArgs or nil;
+    landingGear = value and switchArgs[c.SWITCHARG_BEFORE] or nil;
     if value then
         wipe(switchEchoSlots);
         c:DebugPrint("Switching: true");
@@ -913,6 +922,10 @@ c.eventFrame:HookScript("OnEvent", function(self, event, arg1, arg2, arg3)
 end);
 
 function c:EquipmentChanged(slotId)
+    if landingGear and slotId and c:GetSlotInfo(slotId) and not landingGear.moved[slotId] then
+        -- put on by hand right before the switch, landed only now
+        landingGear.slots[slotId] = c:GetItemString(slotId);
+    end
     -- slot ids beyond the gear slots (bags, bank tabs) are not ours
     if c:IsSwitching() or not slotId or not c:GetSlotInfo(slotId) or IsSwitchEcho(slotId) then
         return;
@@ -935,10 +948,6 @@ function c:EquipmentChanged(slotId)
 
             c:SetSlotInfo(slotId);
         end
-    end
-
-    if slotId == INVSLOT_AMMO or not c:IsSetItemOnSlot(slotId, c:LoadSlot(slotId, c.KEYWORD_PREVIOUSEQUIPMENT)) then
-        c:SaveSlot(slotId, c.KEYWORD_PREVIOUSEQUIPMENT, false);
     end
 end
 
@@ -1283,13 +1292,16 @@ local RunSwitchPass, DrainQueue;
 -- The set worn once the running switch and the queue are done, and the set "[Previous set]" means then.
 function c:GetPlannedSets()
     local planned, previous = c:LoadCurrentSetName(), c:LoadPreviousSetName();
+    local previousEquipmentSet = c:LoadPreviousEquipment().set;
     local function Apply(switchArgs)
         local setName, lastSetName = switchArgs[c.SWITCHARG_SETNAME], switchArgs[c.SWITCHARG_LASTSET];
-        if setName == c.KEYWORD_PREVIOUSEQUIPMENT then
-            setName = previous;
+        if switchArgs[c.SWITCHARG_GEAR] then
+            setName = switchArgs[c.SWITCHARG_GEAR].set;
+        elseif setName == c.KEYWORD_PREVIOUSEQUIPMENT then
+            setName = previousEquipmentSet;
         end
         if setName ~= planned then
-            planned, previous = setName, planned;
+            planned, previous, previousEquipmentSet = setName, planned, planned;
         end
         if lastSetName ~= nil and lastSetName ~= planned then
             previous = lastSetName or nil;
@@ -1344,6 +1356,15 @@ local function AwaitItemTargeting()
     end);
 end
 
+local function HasMovedItems(before)
+    return before and before.moved and next(before.moved) ~= nil;
+end
+
+local function IsSameRequest(switchArgs, otherArgs)
+    return otherArgs and switchArgs[c.SWITCHARG_SETNAME] == otherArgs[c.SWITCHARG_SETNAME] and
+               switchArgs[c.SWITCHARG_GEAR] == otherArgs[c.SWITCHARG_GEAR];
+end
+
 -- returns true when the request was added (false: the same one waits already)
 local function AddToQueue(switchArgs)
     if c:IsSpellTargetingItem() then
@@ -1360,16 +1381,20 @@ local function AddToQueue(switchArgs)
 
     -- queue switch
     if switchArgs[c.SWITCHARG_FIRST] then
-        if not switchQueue[1] or switchQueue[1][c.SWITCHARG_SETNAME] ~= switchArgs[c.SWITCHARG_SETNAME] then
+        if not IsSameRequest(switchArgs, switchQueue[1]) then
             -- as first (priority) switch
             table.insert(switchQueue, 1, switchArgs);
             c:DebugPrint("Switch request queued first.");
         else
             switchQueue[1][c.SWITCHARG_QUEUE_CAUSE] = switchQueue[1][c.SWITCHARG_QUEUE_CAUSE] or
                                                           switchArgs[c.SWITCHARG_QUEUE_CAUSE];
+            if HasMovedItems(switchArgs[c.SWITCHARG_BEFORE]) then
+                switchQueue[1][c.SWITCHARG_BEFORE] = switchArgs[c.SWITCHARG_BEFORE];
+            end
             c:DebugPrint("Switch request already queued first. Nothing to do.");
         end
-    elseif not c:IsSetLastQueued(switchArgs[c.SWITCHARG_SETNAME]) then
+    elseif not IsSameRequest(switchArgs, switchQueue[#switchQueue]) or switchArgs[c.SWITCHARG_EXACT] or
+        switchQueue[#switchQueue][c.SWITCHARG_EXACT] then
         -- normal queue
         table.insert(switchQueue, switchArgs);
         c:DebugPrint("Switch request queued.");
@@ -1403,6 +1428,14 @@ function c:ResumeSwitchQueue()
     DrainQueue();
 end
 
+local function IsComplete(switchArgs)
+    local gear = switchArgs[c.SWITCHARG_GEAR];
+    if gear then
+        return #c:GetDifferentSlots(gear.slots) == 0;
+    end
+    return c:IsSetComplete(switchArgs[c.SWITCHARG_SETNAME]);
+end
+
 -- watch: the actions of the switch's last pass. The switching flag stays up until they have landed, so the switch's own
 -- equip events are never auto-saved.
 function c:FinishSwitch(switchArgs, watch)
@@ -1418,6 +1451,8 @@ function c:FinishSwitch(switchArgs, watch)
             AddToQueue({
                 [c.SWITCHARG_SETNAME] = setName,
                 [c.SWITCHARG_LASTSET] = switchArgs[c.SWITCHARG_LASTSET],
+                [c.SWITCHARG_GEAR] = switchArgs[c.SWITCHARG_GEAR],
+                [c.SWITCHARG_BEFORE] = switchArgs[c.SWITCHARG_BEFORE],
                 [c.SWITCHARG_FIRST] = true,
                 [c.SWITCHARG_QUEUE_CAUSE] = QUEUE_CAUSE_COMBAT,
                 [c.SWITCHARG_NOTIFY] = false
@@ -1425,7 +1460,7 @@ function c:FinishSwitch(switchArgs, watch)
         elseif notifyInventoryError or switchArgs[c.SWITCHARG_QUEUE_CAUSE] == QUEUE_CAUSE_INVENTORY then
             c:Println(c:GetText("Action could not be finished. Switch to set \"%s\" incomplete.", setName));
             notifyInventoryError = false;
-        elseif #switchQueue == 0 and c:IsSetComplete(setName) and GQ_OPTIONS[c.OPT_NOTIFYQUEUES] then
+        elseif #switchQueue == 0 and IsComplete(switchArgs) and GQ_OPTIONS[c.OPT_NOTIFYQUEUES] then
             if switchArgs[c.SWITCHARG_QUEUE_CAUSE] == QUEUE_CAUSE_COMBAT then
                 c:Println(c:GetText("Combat ended. Switch to set \"%s\" complete.", setName));
             elseif switchArgs[c.SWITCHARG_QUEUE_CAUSE] == QUEUE_CAUSE_ACTION then
@@ -1434,7 +1469,7 @@ function c:FinishSwitch(switchArgs, watch)
         end
 
         c:ResetIgnoredSlots();
-        c:LoadCloakAndHelmet(setName);
+        c:LoadCloakAndHelmet();
         c:UpdateBroker();
         c:UnlockUI();
         if c.paperDollFrame and c.paperDollFrame:IsVisible() then
@@ -1489,8 +1524,13 @@ function c:QueueSwitch(switchArgs)
     end
 
     -- only weapons change in combat; back to the worn set while another one waits means after that one
-    local possible = not c:IsInCombat() or (not c.combatEquipBlocked and c:AffectsOnlyWeapons(setName) and
-                         not (othersWait and setName == c:LoadCurrentSetName()));
+    local targetSetName = setName;
+    if setName == c.KEYWORD_PREVIOUSEQUIPMENT then
+        targetSetName = (switchArgs[c.SWITCHARG_GEAR] or c:LoadPreviousEquipment()).set;
+    end
+    local possible = not c:IsInCombat() or (not c.combatEquipBlocked and
+                         c:AffectsOnlyWeapons(setName, nil, switchArgs[c.SWITCHARG_GEAR]) and
+                         not (othersWait and targetSetName == c:LoadCurrentSetName()));
     if possible and c:IsSpellTargetingItem() then
         -- goes on as soon as the spell cursor is gone, also in combat
         switchArgs[c.SWITCHARG_QUEUE_CAUSE] = QUEUE_CAUSE_ACTION;
@@ -1529,13 +1569,15 @@ function c:IsSwitchQueued()
     return #switchQueue > 0;
 end
 
-function c:IsSetLastQueued(setName)
-    if setName then
-        local lastQueuedSet = switchQueue[#switchQueue];
-        if lastQueuedSet and lastQueuedSet[c.SWITCHARG_SETNAME] == setName then
-            return true;
+-- the waiting requests without the one with this SWITCHARG_BEFORE
+function c:CountOtherRequests(before)
+    local count = 0;
+    for _, switchArgs in ipairs(switchQueue) do
+        if switchArgs[c.SWITCHARG_BEFORE] ~= before then
+            count = count + 1;
         end
     end
+    return count;
 end
 
 ----- [ equipping ] -----
@@ -1618,7 +1660,8 @@ end
 -- until the server has answered; what is left (pending) is done by the next pass.
 local function EquipSetPass(session)
     local setName, bagSpaceCache = session.setName, session.bagSpaceCache;
-    local desiredSet = c:LoadSet(setName) or {};
+    local gear, before = session.args[c.SWITCHARG_GEAR], session.args[c.SWITCHARG_BEFORE];
+    local desiredSet = gear and gear.slots or c:LoadSet(setName) or {};
     local partial = c:LoadPartialOption(setName);
     local ignoreManualItems = GQ_OPTIONS[c.OPT_IGNOREMANUALITEMS];
     local ammoNeeded = IsAmmoNeeded();
@@ -1842,6 +1885,7 @@ local function EquipSetPass(session)
         for slotId in pairs(touched) do
             watch.slots[slotId] = equipped[slotId];
             switchEchoSlots[slotId] = equipped[slotId];
+            before.moved[slotId] = true;
         end
         for _, cells in ipairs({usedCells, session.usedBankCells}) do
             for key, location in pairs(cells) do
@@ -1872,6 +1916,7 @@ local function EquipSetPass(session)
             elseif result == SLOT_WAIT or result == SLOT_FAILED then
                 pending = pending + 1;
             elseif result == SLOT_OK then
+                before.moved[slotId] = true; -- ammo is not in touched
                 c:HighlightInventorySlot(slotId);
             end
         end
@@ -1899,6 +1944,8 @@ local function InterruptSwitch(session, outcome, watch)
     AddToQueue({
         [c.SWITCHARG_SETNAME] = session.setName,
         [c.SWITCHARG_LASTSET] = session.args[c.SWITCHARG_LASTSET],
+        [c.SWITCHARG_GEAR] = session.args[c.SWITCHARG_GEAR],
+        [c.SWITCHARG_BEFORE] = session.args[c.SWITCHARG_BEFORE],
         [c.SWITCHARG_FIRST] = true,
         [c.SWITCHARG_QUEUE_CAUSE] = cause,
         [c.SWITCHARG_NOTIFY] = notify
@@ -1919,6 +1966,10 @@ local function InterruptSwitch(session, outcome, watch)
 end
 
 local function SaveSwitchedSet(session, setName)
+    local before = session.args[c.SWITCHARG_BEFORE];
+    if HasMovedItems(before) then
+        c:SavePreviousEquipment(before.slots, before.set);
+    end
     c:SaveCurrentSetName(setName, session.args[c.SWITCHARG_LASTSET]);
     runningSwitch = nil;
 end
@@ -1954,7 +2005,7 @@ RunSwitchPass = function(session)
 
     local currentSetName = session.setName;
     if currentSetName == c.KEYWORD_PREVIOUSEQUIPMENT then
-        currentSetName = c:LoadPreviousSetName();
+        currentSetName = session.args[c.SWITCHARG_GEAR].set;
     end
 
     -- the set's action bars once the gear is done (after a spec change: once the game's bar swap has settled)
@@ -1990,7 +2041,13 @@ function c:SwitchToSet(switchArgs)
         return;
     end
 
-    local freeSpace, neededSpace, bagSpaceCache = c:CheckNeccessaryBagSpace(setName);
+    if setName == c.KEYWORD_PREVIOUSEQUIPMENT then
+        local gear = switchArgs[c.SWITCHARG_GEAR] or c:LoadPreviousEquipment();
+        gear.set = gear.set and c:TableContains(c:LoadSetNames(), gear.set); -- nil: removed meanwhile
+        switchArgs[c.SWITCHARG_GEAR] = gear;
+    end
+
+    local freeSpace, neededSpace, bagSpaceCache = c:CheckNeccessaryBagSpace(setName, switchArgs[c.SWITCHARG_GEAR]);
     if freeSpace and neededSpace and neededSpace > freeSpace then
         c:Println(c:GetText("Not enough bag space. Current space: %s, needed: %s", freeSpace, neededSpace));
         c:RefreshSetList();
@@ -1999,6 +2056,11 @@ function c:SwitchToSet(switchArgs)
     end
 
     switchArgs[c.SWITCHARG_SETNAME] = setName;
+    local before = switchArgs[c.SWITCHARG_BEFORE] or {};
+    if not HasMovedItems(before) then -- else it goes on after an interruption: the gear of before the first attempt
+        before.slots, before.set, before.moved = c:GetWornGear(), c:LoadCurrentSetName(), {};
+    end
+    switchArgs[c.SWITCHARG_BEFORE] = before;
     c:FlushActionBarChanges();
     c:SetSwitching(setName, switchArgs);
     actionBlocked = false;

@@ -575,6 +575,7 @@ function c:ShowResetDialog()
             c:ToggleUI(false);
             c:Init();
             c:CreateDefaultSet();
+            c:CreatePreviousEquipmentSet();
         end,
         timeout = 0,
         whileDead = true,

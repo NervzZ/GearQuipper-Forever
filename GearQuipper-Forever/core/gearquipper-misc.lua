@@ -143,18 +143,37 @@ function c:GetAffectedEquipmentSlots(setName, currentSetName)
     return affectedSlots;
 end
 
-function c:AffectsOnlyWeapons(setName, currentSetName)
+-- the slots where the worn gear (not the current set: items may have been put on by hand) differs from gear
+function c:GetDifferentSlots(gear)
+    local differentSlots = {};
+    for _, slotId in ipairs(c:GetSlotSwitchOrder()) do
+        if slotId ~= INVSLOT_AMMO and not c:IsSetItemOnSlot(slotId, gear[slotId] or c.VALUE_NONE) then
+            tinsert(differentSlots, slotId);
+        end
+    end
+    return differentSlots;
+end
+
+-- gear: the request's SWITCHARG_GEAR
+function c:AffectsOnlyWeapons(setName, currentSetName, gear)
     currentSetName = currentSetName or c:LoadCurrentSetName();
     if not currentSetName then
         return false; -- might be improved some day; this is just a workaround for a rare scenario
     end
-    for _, slotId in ipairs(c:GetAffectedEquipmentSlots(setName, currentSetName)) do
+    local barsSetName, affectedSlots = setName, nil;
+    if setName == c.KEYWORD_PREVIOUSEQUIPMENT then
+        -- brings the action bars of the set worn with it
+        gear = gear or c:LoadPreviousEquipment();
+        barsSetName, affectedSlots = gear.set, c:GetDifferentSlots(gear.slots);
+    else
+        affectedSlots = c:GetAffectedEquipmentSlots(setName, currentSetName);
+    end
+    for _, slotId in ipairs(affectedSlots) do
         if slotId ~= INVSLOT_MAINHAND and slotId ~= INVSLOT_OFFHAND and slotId ~= INVSLOT_RANGED then
             return false;
         end
     end
-    -- action bars cannot change in combat ($PREVIOUSEQUIPMENT brings the previous set's bars)
-    local barsSetName = setName == c.KEYWORD_PREVIOUSEQUIPMENT and c:LoadPreviousSetName() or setName;
+    -- action bars cannot change in combat
     if c:SetHasActionBars(barsSetName) and not c:ActionBarsMatch(barsSetName, true) then
         return false;
     end
@@ -263,11 +282,17 @@ function c:GetBagSpace()
     return bagSpaceCache, sum;
 end
 
-function c:CheckNeccessaryBagSpace(setName)
+-- gear: the request's SWITCHARG_GEAR
+function c:CheckNeccessaryBagSpace(setName, gear)
     if setName then
         local count, maxCount = 0, 0;
         for _, slotId in ipairs(c:GetSlotSwitchOrder()) do
-            local equippedItemString, desiredItemString = c:GetItemString(slotId), c:LoadSlot(slotId, setName);
+            local equippedItemString, desiredItemString = c:GetItemString(slotId), nil;
+            if gear then
+                desiredItemString = gear.slots[slotId];
+            else
+                desiredItemString = c:LoadSlot(slotId, setName);
+            end
             if (not c:LoadPartialOption(setName) or c:LoadSlotState(slotId, setName)) and
                 not c:IsEmpty(equippedItemString) and c:IsEmpty(desiredItemString) then
                 count = count + 1;

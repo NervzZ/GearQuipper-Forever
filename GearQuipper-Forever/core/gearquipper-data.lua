@@ -27,6 +27,7 @@ local FIELD_AFFECTS_CLOAK = "FIELD_AFFECTS_CLOAK";
 local FIELD_OPT_PARTIAL = "FIELD_OPT_PARTIAL";
 local FIELD_COLOR = "FIELD_COLOR"; -- "rrggbb"
 local FIELD_OPT_ACTIONBARS = "FIELD_OPT_ACTIONBARS"; -- true: the set saves and loads the action bars
+local FIELD_WORN_SET = "FIELD_WORN_SET"; -- previous equipment: the current set back then (false: none)
 local FIELD_ACTIONBARS = "FIELD_ACTIONBARS"; -- action slot -> saved action (gearquipper-actionbars.lua) or VALUE_NONE
 
 -- set fields written by GearQuipper v54: key bindings, and its action slots (opted every set in; their WotLK
@@ -291,10 +292,51 @@ function c:CreateDefaultSet()
     end
 end
 
+----- [ previous equipment ] -----
+
+-- every snapshot of worn gear that is still in use, so that an enchant finds its item in them as well
+local wornGear = setmetatable({}, {
+    __mode = "k"
+});
+
+-- slot -> item string
+function c:GetWornGear()
+    local gear = {};
+    for slotId in pairs(c:GetSlotInfo()) do
+        gear[slotId] = c:GetItemString(slotId);
+    end
+    wornGear[gear] = true;
+    return gear;
+end
+
+-- The hidden set behind [Previous equipment]: the gear (slot -> item string) worn right before the last switch that
+-- moved items, and the current set back then.
+function c:SavePreviousEquipment(gear, setName)
+    GQ_DATA[c:GetRealmName()][c:GetCharName()][FIELD_SETS][c.KEYWORD_PREVIOUSEQUIPMENT] = {
+        [FIELD_SLOTS] = gear,
+        [FIELD_SLOTSTATES] = {},
+        [FIELD_OPT_PARTIAL] = false,
+        [FIELD_WORN_SET] = setName or false
+    };
+end
+
+-- a SWITCHARG_GEAR
+function c:LoadPreviousEquipment()
+    local set = GQ_DATA[c:GetRealmName()][c:GetCharName()][FIELD_SETS][c.KEYWORD_PREVIOUSEQUIPMENT];
+    return {
+        slots = set[FIELD_SLOTS],
+        set = set[FIELD_WORN_SET] or nil
+    };
+end
+
 function c:CreatePreviousEquipmentSet()
     c:DebugPrint("CreatePreviousEquipmentSet");
-    if not GQ_DATA[c:GetRealmName()][c:GetCharName()][FIELD_SETS][c.KEYWORD_PREVIOUSEQUIPMENT] then
-        c:SaveSet(c.KEYWORD_PREVIOUSEQUIPMENT, false);
+    local set = GQ_DATA[c:GetRealmName()][c:GetCharName()][FIELD_SETS][c.KEYWORD_PREVIOUSEQUIPMENT];
+    if set and set[FIELD_WORN_SET] ~= nil then
+        wornGear[set[FIELD_SLOTS]] = true;
+    else
+        -- up to 1.4.0 it held the item last put on by hand in each slot, a mix of several sets
+        c:SavePreviousEquipment(c:GetWornGear(), c:LoadCurrentSetName());
     end
 end
 
@@ -450,6 +492,13 @@ function c:ReplaceItemStringInAllSets(oldString, newString, notify)
         for slotId, itemString in pairs(c:LoadSet(setName)) do
             if itemString == oldString and (not c:LoadPartialOption(setName) or c:LoadSlotState(slotId, setName)) then
                 c:SaveSlot(slotId, setName, notify, newString);
+            end
+        end
+    end
+    for gear in pairs(wornGear) do
+        for slotId, itemString in pairs(gear) do
+            if itemString == oldString then
+                gear[slotId] = newString;
             end
         end
     end
