@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.1
+
+- "[Previous equipment]" now does what it says: on an event it puts back exactly the gear you wore before that event's counterpart (dismounting: what you wore before mounting), including items you had put on by hand, such as a fishing pole over your usual set. `/gq switch $PREVIOUSEQUIPMENT` goes back to the gear before the last switch, and used twice it goes back and forth. Before, it put on the item you had last equipped by hand in every slot, so it could mix items of several sets and change slots your set does not touch. This came from the original GearQuipper
+- Like "[Previous set]", it also works when other events come in between, and it does nothing when the counterpart did not run because of its PvE / PvP / battleground ticks
+- The helmet and cloak visibility of the set you go back to comes back with "[Previous equipment]"
+
 ## 1.4.0
 
 - New events for the Events tab: **on entering / leaving dungeon** and **on entering / leaving raid instance**. Unlike "on joining party" they only count inside the instance, so a party in the open world leaves your gear alone. Releasing your spirit and running back does not count as leaving

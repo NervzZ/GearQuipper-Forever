@@ -52,5 +52,6 @@ return {
         H.advance(0.5);
         H.assertEq(gq:LoadSlot(1, "Tank"), gq:GetItemString(1), "manual helmet change saved into Tank");
         H.assertTrue(gq:LoadSlot(1, "Tank") ~= tank[1], "Tank's helmet really changed");
+        H.assertEq(gq:LoadSlot(1, gq.KEYWORD_PREVIOUSEQUIPMENT), previous[1], "not part of the previous equipment");
     end
 };

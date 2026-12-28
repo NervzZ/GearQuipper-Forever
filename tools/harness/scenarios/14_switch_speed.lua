@@ -53,8 +53,11 @@ local function measure(H, gq, t0, expected, what)
 end
 
 local function timeSwitch(H, gq, setName, expected, maxWorn)
-    -- the switch's own equip events must not reach the auto-save / previous-equipment bookkeeping
-    local previousBefore = snapshotSlots(gq, gq.KEYWORD_PREVIOUSEQUIPMENT);
+    -- the switch's own equip events must not reach the auto-save
+    local wornBefore = {};
+    for slot = 0, 19 do
+        wornBefore[slot] = gq:GetItemString(slot) or false;
+    end
     local setsBefore = {Tank = snapshotSlots(gq, "Tank"), DPS = snapshotSlots(gq, "DPS")};
 
     local t0 = GetTime();
@@ -68,7 +71,7 @@ local function timeSwitch(H, gq, setName, expected, maxWorn)
         string.format("%s finished %.2fs after it was worn (target <= 0.35s)", setName, tDone - tWorn));
 
     H.advance(1); -- late events, if any, would arrive now
-    assertSlotsUnchanged(H, gq, gq.KEYWORD_PREVIOUSEQUIPMENT, previousBefore, setName .. " switch");
+    assertSlotsUnchanged(H, gq, gq.KEYWORD_PREVIOUSEQUIPMENT, wornBefore, setName .. " switch: the gear before it");
     for name, before in pairs(setsBefore) do
         assertSlotsUnchanged(H, gq, name, before, setName .. " switch");
     end
